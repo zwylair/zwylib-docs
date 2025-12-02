@@ -1,6 +1,7 @@
 # Introduction
 
-**ZwyLib** is a compact plugin-library that originally started as part of various plugins from the [developer's channel](https://t.me/zwyPlugins), and is now available to anyone who might find it useful.
+**ZwyLib** is a compact plugin-library that originally started as part of various plugins from the
+[developer's channel](https://t.me/zwyPlugins/), and is now available to anyone who might find it useful.
 
 ## Getting Started
 
@@ -10,9 +11,14 @@ Any plugin that wants to use ZwyLib's tools must first import it (after installi
 # __id__, __name__, ...
 
 try:
-    import zwylib  # import the library
+    import zwylib  # import the library check
+
+    # You can now import specific modules as needed, e.g.:
+    # from zwylib.command_system import COMMAND_MANAGER
+    # from zwylib.requests import search_messages
 except (ImportError, ModuleNotFoundError):
-    # zwylib not found — its tools cannot be used. raise an error
+    # zwylib not found — its tools cannot be used.
+    # raise an error
     raise Exception("Cannot run without ZwyLib. Please install it.")
 
 class MyPlugin(BasePlugin):

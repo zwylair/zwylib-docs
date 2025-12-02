@@ -1,12 +1,15 @@
 # Auto-update
 
-ZwyLib provides plugin developers with the ability to enable auto-updating for their plugins. However, the timeout between update checks is controlled only in the ZwyLib plugin settings. To enable auto-update for your plugin, you need to:
+ZwyLib provides plugin developers with the ability to enable auto-updating for their plugins.
+However, the timeout between update checks is controlled only in the ZwyLib plugin settings.
+To enable auto-update for your plugin, you need to:
 
 1. Make a post in any public channel containing the plugin file that ZwyLib will download;
 2. Add a task to the ZwyLib auto-updater:
 
 ```python
 # ... metadata and zwylib import ...
+from zwylib.autoupdater import add_autoupdater_task
 
 class MyPlugin(BasePlugin):
     def on_plugin_load(self):
@@ -14,13 +17,16 @@ class MyPlugin(BasePlugin):
         update_message_id = 11  # ID of the message with the plugin file
 
         # add the task
-        zwylib.add_autoupdater_task(__id__, update_channel_id, update_message_id)
+        add_autoupdater_task(__id__, update_channel_id, update_message_id)
 
-        ...  # other plugin logic
+        ...  # rest of the plugin logic
 ```
 
-Also, if you want to make auto-update optional, or you simply need to remove the task at some point, you can use the `remove_autoupdater_task` method:
+Also, if you want to make auto-update optional, or you simply need to remove the task at
+some point, you can use the `remove_autoupdater_task` method:
 
 ```python
-zwylib.remove_autoupdater_task(__id__)
+from zwylib.autoupdater import remove_autoupdater_task
+
+remove_autoupdater_task(__id__)
 ```

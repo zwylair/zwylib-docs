@@ -2,30 +2,33 @@
 
 To simplify and standardize logging and notification behavior, ZwyLib provides helper utilities: `build_log` and `build_bulletin_helper`.
 
-## `zwylib.build_log`
+## `zwylib.logger.build_log`
 
 ```python
-zwylib.build_log(
+zwylib.logger.build_log(
     plugin_name: str,
     level = logging.INFO
 ) -> logging.Logger
 ```
 
-Creates a `logging.Logger` instance with the given prefix and logging level. Automatically includes the plugin prefix and the caller function name in every log message.
+Creates a `logging.Logger` instance with the given prefix and logging level.
+Automatically includes the plugin prefix and the caller function name in every log message.
 
 **Arguments**
 
-- `plugin_name` (`str`): Plugin name, used as prefix in logs.
-- `level` (`int`, optional): Logging level (e.g., `DEBUG`, `INFO`). Default is `logging.INFO`.
+  - `plugin_name` (`str`): Plugin name, used as prefix in logs.
+  - `level` (`int`, optional): Logging level (e.g., `DEBUG`, `INFO`).
+    Default is `logging.INFO`.
 
 **Returns**
 
-- `logging.Logger`: Logger instance for structured logging.
+  - `logging.Logger`: Logger instance for structured logging.
 
 **Example**
 
 ```python
-logger = zwylib.build_log("MyPluginLogger")
+from zwylib.logger import build_log
+logger = build_log("MyPluginLogger")
 
 # ...
 
@@ -35,43 +38,47 @@ class MyPlugin(BasePlugin):
         # [MyPluginLogger] [on_plugin_unload] Execution failed code 42
 ```
 
-## `zwylib.build_bulletin_helper`
+## `zwylib.bulletin_helper.build_bulletin_helper`
 
 ```python
-zwylib.build_bulletin_helper(
+zwylib.bulletin_helper.build_bulletin_helper(
     prefix: Optional[str] = None
-) -> InnerBulletinHelper
+) -> ZwyBulletinHelper
 ```
 
-Factory function that creates an instance of `InnerBulletinHelper`, automatically prefixing all messages with the provided plugin name if specified.
+Factory function that creates an instance of `ZwyBulletinHelper`, automatically prefixing all messages with the provided plugin name if specified.
 
 **Arguments**
 
-- `prefix` (`Optional[str]`, default `None`): Prefix to be prepended to all bulletin messages (usually the plugin name). If `None` or empty, no prefix is added.
+  - `prefix` (`Optional[str]`, default `None`): Prefix to be prepended to all bulletin messages (usually the plugin name).
+    If `None` or empty, no prefix is added.
 
 **Returns**
 
-- `InnerBulletinHelper`: Instance with prefixed notification methods.
+  - `ZwyBulletinHelper`: Instance with prefixed notification methods.
 
 **Example**
 
 ```python
-bulletins = zwylib.build_bulletin_helper("MyPlugin")
+from zwylib.bulletin_helper import build_bulletin_helper
+
+bulletins = build_bulletin_helper("MyPlugin")
 bulletins.show_info("Something happened")
 # Displays: MyPlugin: Something happened
 ```
 
-## `zwylib.InnerBulletinHelper`
+## `zwylib.bulletin_helper.ZwyBulletinHelper`
 
 ```python
-class InnerBulletinHelper(ui.bulletin.BulletinHelper)
+class ZwyBulletinHelper(ui.bulletin.BulletinHelper)
 ```
 
 Class extending [`ui.bulletin.BulletinHelper`](https://plugins.exteragram.app/docs/bulletin-helper) to provide prefixed notification methods for displaying bulletins with info, error, or success styles, including options for copy-to-clipboard and post-redirect functionality.
 
 **Constructor Arguments**
 
-- `prefix` (`str`): Prefix prepended to all bulletin messages (usually the plugin name). If empty or not provided, no prefix is added.
+  - `prefix` (`str`): Prefix prepended to all bulletin messages (usually the plugin name).
+    If empty or not provided, no prefix is added.
 
 ### Methods
 
@@ -85,13 +92,13 @@ Displays an info-style bulletin with the prefixed message.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
+  - `message` (`str`): The message to display.
+  - `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
 
 **Example**
 
 ```python
-bulletins = zwylib.build_bulletin_helper("MyPlugin")
+bulletins = build_bulletin_helper("MyPlugin")
 bulletins.show_info("Operation completed")
 # Displays: MyPlugin: Operation completed
 ```
@@ -108,8 +115,8 @@ Displays an error-style bulletin with the prefixed message.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
+  - `message` (`str`): The message to display.
+  - `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
 
 **Example**
 
@@ -130,8 +137,8 @@ Displays a success-style bulletin with the prefixed message.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
+  - `message` (`str`): The message to display.
+  - `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
 
 **Example**
 
@@ -152,9 +159,9 @@ Displays a bulletin with a copy button that copies the provided text to the clip
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `text_to_copy` (`str`): Text to be copied to the clipboard when the button is clicked.
-- `icon_res_id` (`int`): Resource ID for the bulletin icon.
+  - `message` (`str`): The message to display.
+  - `text_to_copy` (`str`): Text to be copied to the clipboard when the button is clicked.
+  - `icon_res_id` (`int`): Resource ID for the bulletin icon.
 
 **Example**
 
@@ -175,8 +182,8 @@ Displays an info-style bulletin with a copy button.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `copy_text` (`str`): Text to be copied to the clipboard.
+  - `message` (`str`): The message to display.
+  - `copy_text` (`str`): Text to be copied to the clipboard.
 
 **Example**
 
@@ -197,8 +204,8 @@ Displays an error-style bulletin with a copy button.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `copy_text` (`str`): Text to be copied to the clipboard.
+  - `message` (`str`): The message to display.
+  - `copy_text` (`str`): Text to be copied to the clipboard.
 
 **Example**
 
@@ -219,8 +226,8 @@ Displays a success-style bulletin with a copy button.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `copy_text` (`str`): Text to be copied to the clipboard.
+  - `message` (`str`): The message to display.
+  - `copy_text` (`str`): Text to be copied to the clipboard.
 
 **Example**
 
@@ -241,11 +248,11 @@ Displays a bulletin with a button that redirects to a specific post in a chat.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
-- `icon_res_id` (`int`, default `0`): Resource ID for the bulletin icon.
+  - `message` (`str`): The message to display.
+  - `button_text` (`str`): Text for the redirect button.
+  - `peer_id` (`int`): ID of the chat to redirect to.
+  - `message_id` (`int`): ID of the message to redirect to.
+  - `icon_res_id` (`int`, default `0`): Resource ID for the bulletin icon.
 
 **Example**
 
@@ -266,10 +273,10 @@ Displays an info-style bulletin with a post-redirect button.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
+  - `message` (`str`): The message to display.
+  - `button_text` (`str`): Text for the redirect button.
+  - `peer_id` (`int`): ID of the chat to redirect to.
+  - `message_id` (`int`): ID of the message to redirect to.
 
 **Example**
 
@@ -290,10 +297,10 @@ Displays an error-style bulletin with a post-redirect button.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
+  - `message` (`str`): The message to display.
+  - `button_text` (`str`): Text for the redirect button.
+  - `peer_id` (`int`): ID of the chat to redirect to.
+  - `message_id` (`int`): ID of the message to redirect to.
 
 **Example**
 
@@ -314,10 +321,10 @@ Displays a success-style bulletin with a post-redirect button.
 
 **Arguments**
 
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
+  - `message` (`str`): The message to display.
+  - `button_text` (`str`): Text for the redirect button.
+  - `peer_id` (`int`): ID of the chat to redirect to.
+  - `message_id` (`int`): ID of the message to redirect to.
 
 **Example**
 
