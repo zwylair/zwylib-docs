@@ -1,7 +1,6 @@
 # Introduction
 
-**ZwyLib** is a compact plugin-library that originally started as part of various plugins from the
-[developer's channel](https://t.me/zwyPlugins/), and is now available to anyone who might find it useful.
+**ZwyLib** is a compact plugin-library that originally started as part of various plugins from the [developer's channel](https://t.me/zwyPlugins), and is now available to anyone who might find it useful.
 
 ## Getting Started
 
@@ -11,16 +10,26 @@ Any plugin that wants to use ZwyLib's tools must first import it (after installi
 # __id__, __name__, ...
 
 try:
-    import zwylib  # import the library check
-
-    # You can now import specific modules as needed, e.g.:
-    # from zwylib.command_system import COMMAND_MANAGER
-    # from zwylib.requests import search_messages
+    import zwylib  # import the library
 except (ImportError, ModuleNotFoundError):
-    # zwylib not found — its tools cannot be used.
-    # raise an error
+    # zwylib not found — its tools cannot be used. raise an error
     raise Exception("Cannot run without ZwyLib. Please install it.")
 
 class MyPlugin(BasePlugin):
     ...  # your plugin logic
 ```
+
+## What's Inside
+
+* [Command System](/commands) — register chat commands, subcommands, and error handlers.
+* [Requests](/requests) — coroutine-based wrappers around Telegram's API.
+* [Logging and Notifications](/logging-and-notifications) — prefixed loggers and bulletins.
+* [Settings](/settings) — persistent, per-plugin settings bound directly to settings-screen components.
+* [Async](/async) — a shared background event loop for running coroutines from plugin code.
+* [Hooks](/hooks) — Xposed method hooking and reflection helpers.
+* [UI](/ui) — popup menus, alert dialogs, input/selector dialogs, progress bottom sheets, and chat/dialog pickers.
+* [Plugin Management](/plugins) — look up, install, reload, and inspect other plugins.
+* [Localization](/localization) — build multi-language string tables with pluralization support.
+* [Auto-update](/autoupdater) — let ZwyLib keep your plugin up to date automatically.
+* [Cache Files](/cachefiles) — simple binary/JSON file-backed storage.
+* [Utilities](/utilities) — assorted small helpers.
