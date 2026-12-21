@@ -1,50 +1,38 @@
 # Command System
 
-The ZwyLib command registration system allows you to easily register commands, subcommands, and error handlers in just a few lines — and also dynamically add or remove them at runtime.
+ZwyLib turns outgoing messages that start with your prefix into commands: `.hello`, `.stats today 5`. Commands are registered on your plugin's dispatcher with decorators; ZwyLib parses and type-casts the arguments, runs the command from its own message-sending hook and shows errors to the user. Your plugin doesn't need its own `on_send_message_hook` for this.
 
 ## Getting Started
-
-Let's register a basic command:
 
 ```python
 # ... metadata and zwylib import ...
 
-from zwylib import command_manager
+from typing import Any
 
-def register_commands():
-    prefix = "!"  # command prefix for your plugin
-    commands_priority = 10  # your commands' execution priority over others
+ctx = zwylib.plugin_context(__id__)
 
-    # commands are registered through a dispatcher
-    dispatcher = command_manager.get_dispatcher(__id__, prefix, commands_priority)
-
-    # register the "!test" command
-    @dispatcher.register_command("test")
-    def test_command(params: Any, account: int) -> HookResult:
-        # https://plugins.exteragram.app/docs/plugin-class#message-sending-hook
-
-        params.message = "Command '!test' executed successfully!"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 
 class MyPlugin(BasePlugin):
     def on_plugin_load(self):
-        # register commands when the plugin loads
-        register_commands()
+        dispatcher = ctx.dispatcher("!", commands_priority=10)
 
-    def on_plugin_unload(self):
-        # on unload, deregister commands to avoid issues with plugin updates/validation
-        command_manager.remove_dispatcher(__id__)
-
-    ...  # rest of plugin logic
+        @dispatcher.register_command("test")
+        def test_command(params: Any, account: int) -> HookResult:
+            params.message = "Command '!test' executed successfully!"
+            return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 ```
 
-The arguments `params` and `account` are **mandatory** — ZwyLib will raise a `MissingRequiredArguments` error if these are missing.
+Without a [`PluginContext`](/plugin-context), the dispatcher is returned by `zwylib.command_manager.get_dispatcher(__id__, prefix, commands_priority)`. The dispatcher and its commands are removed when your plugin is unloaded.
 
-ZwyLib also enforces the return type to be `HookResult`. If a different type is returned, an `InvalidTypeError` will be thrown and the command won't be registered.
+## Command Functions
+
+A command function receives the message-sending `params` and the `account` index first, then its own arguments. A regular command must be annotated to return `HookResult` (`-> HookResult`) and return one, as in [`on_send_message_hook`](https://plugins.exteragram.app/docs/plugin-class); otherwise registration fails with `InvalidTypeError`.
+
+Message text is split like a shell command line, so an argument with spaces can be quoted: `!note add "buy milk"`.
 
 ## Aliases
 
-Both `register_command` and `subcommand` accept an optional `aliases` list, letting a command respond to more than one name:
+`register_command` and `subcommand` take an optional list of aliases:
 
 ```python
 @dispatcher.register_command("test", aliases=["t", "tst"])
@@ -52,47 +40,35 @@ def test_command(params: Any, account: int) -> HookResult:
     ...
 ```
 
-Calling `!test`, `!t`, or `!tst` will all invoke `test_command`. Names and aliases share the same namespace — ZwyLib will refuse to register a name or alias that's already taken by another command.
+`!test`, `!t` and `!tst` call the same function. Names and aliases can't be empty or contain spaces, and a name already taken in the same dispatcher is not registered again (an error is logged). If another plugin with the same prefix has a command with the same name, a warning is logged and the dispatcher with the higher priority wins.
 
 ## Subcommands
 
-ZwyLib allows you to register as many nested subcommands as you like:
-
 ```python
-# ... metadata and zwylib import ...
+# called as "!test"
+@dispatcher.register_command("test")
+def test_command(params: Any, account: int) -> HookResult:
+    ...
 
-def register_commands():
-    dispatcher = zwylib.command_manager.get_dispatcher(__id__, "!")
+# called as "!test sub"
+@test_command.subcommand("sub")
+def test_sub(params: Any, account: int) -> HookResult:
+    params.message = "Command '!test sub' executed successfully!"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 
-    # called as "!test"
-    @dispatcher.register_command("test")
-    def test_command(params: Any, account: int) -> HookResult:
-        ...
-
-    # called as "!test sub"
-    @test_command.subcommand("sub")
-    def test_subcommand(params: Any, account: int) -> HookResult:
-        params.message = "Command '!test sub' executed successfully!"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
-
-    # called as "!test sub new"
-    @test_subcommand.subcommand("new")
-    def test_sub_new_command(params: Any, account: int) -> HookResult:
-        params.message = "Command '!test sub new' executed successfully!"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+# called as "!test sub new"
+@test_sub.subcommand("new")
+def test_sub_new(params: Any, account: int) -> HookResult:
+    ...
 ```
 
 ### Stub Commands
 
-Sometimes you only want a command to act as a namespace for its subcommands, with no behavior of its own. Use `register_stub_command` (on a `Dispatcher`) or `stub_subcommand` (on a `_Command`) instead of providing a function — invoking the stub directly shows a hint bulletin instead of doing nothing silently:
+A command that only groups subcommands can be a stub: calling it alone shows a hint bulletin and cancels the message.
 
 ```python
-dispatcher = zwylib.command_manager.get_dispatcher(__id__, "!")
-
-# "!settings" has no behavior of its own...
 settings_cmd = dispatcher.register_stub_command("settings")
 
-# ...but "!settings reset" does
 @settings_cmd.subcommand("reset")
 def settings_reset(params: Any, account: int) -> HookResult:
     params.message = "Settings were reset."
@@ -101,351 +77,160 @@ def settings_reset(params: Any, account: int) -> HookResult:
 
 ## Arguments
 
-ZwyLib automatically parses the message text and attempts to match parameters based on function arguments.
+Parameters after `params` and `account` are filled from the words of the message and cast to their annotations. Supported annotations: `str`, `int`, `float`, `bool`, `Any` (the raw string), and `Optional[...]`/`Union[...]`/`X | Y` of them. A parameter without an annotation gets the raw string. String annotations (`from __future__ import annotations`) work too.
 
-The function must have required `params` and `account` parameters and if a command function includes additional typed parameters, ZwyLib will try to parse and cast arguments to the expected types. Supported types include: `str`, `int`, `float`, `bool`, and generic `Any`, `Union`, `Optional` from the `typing` module (see [Python typing documentation](https://docs.python.org/3/library/typing.html)).
+* `bool` accepts `true`, `1`, `yes`, `on` and `false`, `0`, `no`, `off` (any case).
+* A `Union` tries its types in order and takes the first that fits.
+* A parameter with a default value or an `Optional[...]` annotation can be omitted: it gets its default or `None`.
+* `*args: T` collects the remaining words, each cast to `T`, into a tuple (empty if there are none).
 
-> **Note**: For boolean conversion, values like `true`, `1`, `yes`, `on` map to `True`, and `false`, `0`, `no`, `off` map to `False`.
-
-If casting fails, a `CannotCastError` is raised. If the number of provided arguments is less than the required (non-Optional, non-default, non-variadic) arguments or more than the expected arguments (when no variadic arguments are present), a `WrongArgumentAmountError` is raised. Arguments annotated as `Optional[T]` (or `Union[T, None]`) or with a default value (e.g., `arg: str = None`) are automatically assigned `None` or their default value if no value is provided.
-
-ZwyLib also supports variadic arguments (`*args`), which must be annotated as `*args: T`, where `T` is one of the supported types (`str`, `int`, `float`, `bool`, `Any`, or a `Union` of these types). Variadic arguments are passed as a tuple to the command function:
-- If no extra arguments are provided, `*args` is an empty tuple `()`.
-- If one extra argument is provided, `*args` is a single-item tuple `(arg,)`.
-- If multiple extra arguments are provided, `*args` is a tuple of all extra arguments `(arg1, arg2, ...)`.
-
-### Examples
-
-#### Example 1: Required and Variadic Arguments
-
-```python
-from typing import Union
-
-def register_commands():
-    dispatcher = zwylib.command_manager.get_dispatcher(...)
-
-    @dispatcher.register_command("numbers")
-    def numbers_command(params: Any, account: int, first: int, *args: int) -> HookResult:
-        params.message = f"First: {first}, additional numbers: {args}"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
-```
-
-- `!numbers 42` → `first = 42`, `args = ()` → Output: `First: 42, additional numbers: ()`
-- `!numbers 42 100` → `first = 42`, `args = (100,)` → Output: `First: 42, additional numbers: (100,)`
-- `!numbers 42 100 200 300` → `first = 42`, `args = (100, 200, 300)` → Output: `First: 42, additional numbers: (100, 200, 300)`
-- `!numbers` → Error: `Expected at least 3 arguments, got 2`
-
-#### Example 2: Optional Argument
+An unsupported annotation fails at registration with `InvalidTypeError`. At call time, too few or too many words raise `WrongArgumentAmountError`, a word that can't be cast raises `CannotCastError`.
 
 ```python
 from typing import Optional
 
-def register_commands():
-    dispatcher = zwylib.command_manager.get_dispatcher(...)
+@dispatcher.register_command("numbers")
+def numbers(params: Any, account: int, first: int, *rest: int) -> HookResult:
+    params.message = f"first={first}, rest={rest}"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 
-    @dispatcher.register_command("test")
-    def test_command(params: Any, account: int, option: Optional[str]) -> HookResult:
-        params.message = f"Option: {option}"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+@dispatcher.register_command("greet")
+def greet(params: Any, account: int, name: str, times: int = 1, loud: Optional[bool] = None) -> HookResult:
+    text = " ".join([f"Hello, {name}!"] * times)
+    params.message = text.upper() if loud else text
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 ```
 
-- `!test hello 123` → `account = 123`, `option = None` → Output: `Option: None`
-- `!test hello 123 abc` → `account = 123`, `option = "abc"` → Output: `Option: abc`
-- `!test hello` → Error: `Expected at least 2 arguments, got 1`
-- `!test hello 123 abc def` → Error: `Expected at most 3 arguments, got 4`
-
-#### Example 3: Optional Argument with Default Value
-
-```python
-from typing import Optional
-
-def register_commands():
-    dispatcher = zwylib.command_manager.get_dispatcher(...)
-
-    @dispatcher.register_command("test")
-    def test_command(params: Any, account: int, option: Optional[str] = None) -> HookResult:
-        params.message = f"Option: {option}"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
-```
-
-- `!test hello 123` → `account = 123`, `option = None` → Output: `Option: None`
-- `!test hello 123 abc` → `account = 123`, `option = "abc"` → Output: `Option: abc`
-- `!test hello` → Error: `Expected at least 2 arguments, got 1`
-- `!test hello 123 abc def` → Error: `Expected at most 3 arguments, got 4`
-
-#### Example 4: Only Variadic Arguments
-
-```python
-from typing import Union
-
-def register_commands():
-    dispatcher = zwylib.command_manager.get_dispatcher(...)
-
-    @dispatcher.register_command("echo")
-    def echo_command(params: Any, account: int, *args: Union[str, int]) -> HookResult:
-        params.message = f"Echo: {list(args)}"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
-```
-
-- `!echo` → `args = ()` → Output: `Echo: []`
-- `!echo hello` → `args = ('hello',)` → Output: `Echo: ['hello']`
-- `!echo hello 42` → `args = ('hello', 42)` → Output: `Echo: ['hello', 42]`
-
-If the `*args` parameter's type or any argument type is not one of the supported types or a valid `Union`/`Optional` of supported types, an `InvalidTypeError` is raised during command registration.
+* `!numbers 42` → `first=42, rest=()`
+* `!numbers 42 100 200` → `first=42, rest=(100, 200)`
+* `!numbers` → `WrongArgumentAmountError`
+* `!greet Bob` → `Hello, Bob!`
+* `!greet Bob 2 yes` → `HELLO, BOB! HELLO, BOB!`
+* `!greet Bob two` → `CannotCastError`
 
 ## Async Commands
 
-Command functions may be defined with `async def`. Async commands must **not** return a `HookResult` — their return annotation must be omitted or `None`, since ZwyLib immediately cancels the outgoing message (`HookStrategy.CANCEL`) and schedules the coroutine on [`zwylib.async_manager`](/async) instead of waiting for it:
+A command can be a coroutine function. ZwyLib cancels the outgoing message at once and runs the coroutine on its [event loop](/async). An async command returns nothing: its return annotation must be omitted or `None`.
 
 ```python
 from zwylib import Requests, build_bulletin_helper
 
-@dispatcher.register_command("ping")
-async def ping_command(params: Any, account: int):
-    response = await Requests.async_send(...)
-    build_bulletin_helper(__id__).show_info(f"Got: {response}")
-```
+bulletin = build_bulletin_helper("MyPlugin")
 
-An error handler registered for an async command may itself be sync or async — ZwyLib schedules it the same way if it's a coroutine function.
+@dispatcher.register_command("ping")
+async def ping(params: Any, account: int):
+    config = await Requests.async_send(TLRPC.TL_help_getConfig(), account=account)
+    bulletin.show_info(f"DC: {config.this_dc}")
+```
 
 ## Error Handling
 
-If an exception occurs during command or subcommand execution, it can be caught using the `@command.register_error_handler` decorator:
+When a command raises (including argument errors), ZwyLib cancels the message, logs the error and shows an error bulletin with a button to copy the traceback. To handle errors yourself, register an error handler on the command:
 
 ```python
-def register_commands():
-    dispatcher = zwylib.command_manager.get_dispatcher(...)
+@dispatcher.register_command("number")
+def number(params: Any, account: int, value: int) -> HookResult:
+    params.message = f"Doubled: {value * 2}"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 
-    @dispatcher.register_command("number")
-    def number_command(params: Any, account: int, number: int) -> HookResult:
-        params.message = f"number: {type(number)}"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
-
-    @number_command.register_error_handler
-    def number_command_error_handler(params: Any, account: int, error: Exception) -> HookResult:
-        params.message = f"An error occurred in 'number': {error}"
-        return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+@number.register_error_handler
+def number_error(params: Any, account: int, error: Exception) -> HookResult:
+    params.message = f"Not a number: {error}"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 ```
 
-The error handler **must** accept exactly three arguments: `params`, `account`, and `error`. Otherwise, ZwyLib won't register the handler.
+The handler takes exactly three parameters (`params`, `account`, the exception) and returns a `HookResult`; it can be a coroutine function too. A handler with another number of parameters raises `MissingRequiredArgumentsError` at registration.
 
-Unhandled exceptions in a command will cause ZwyLib to send the stack trace to chat.
+### Errors
 
-## Command Deregistration
+All command errors are subclasses of `zwylib.CommandError` (ZwyLib **3.1.1** or newer):
 
-To manually remove a command, use:
-
-```python
-dispatcher = zwylib.command_manager.get_dispatcher(__id__)
-dispatcher.unregister_command("my_command")
-```
-
-This will also remove all subcommands associated with the removed command.
-
-## `zwylib.CommandManager`
-
-```python
-zwylib.command_manager: CommandManager
-```
-
-This global object is created during ZwyLib initialization and is used to manage all dispatchers. You should only use its documented methods.
-
-### Methods
-
-#### `get_dispatcher`
-
-```python
-CommandManager.get_dispatcher(
-    plugin_id: Optional[str] = None,
-    prefix="default",  # defaults to "."
-    commands_priority=-1
-) -> Dispatcher
-```
-
-Creates (if necessary) and returns a `Dispatcher` instance for the given `plugin_id`.
-
-**Parameters**
-* `plugin_id` (`Optional[str]`): Your plugin's unique ID. If omitted (or `None`), ZwyLib infers it from the call stack of the caller's plugin file.
-* `prefix` (`str`): Prefix for all commands of this plugin. `"default"` means `"."`. Ignored if a prefix was previously saved for this plugin via [`set_prefix`](#set_prefix).
-* `commands_priority` (`int`): Execution priority. Default is `-1`.
-
-**Example**
-
-```python
-zwylib.command_manager.get_dispatcher("MyPluginID", "!", 10)
-```
-
----
-
-#### `remove_dispatcher`
-
-```python
-CommandManager.remove_dispatcher(plugin_id: Optional[str])
-```
-
-Removes the dispatcher associated with the given plugin.
-
-**Parameters**
-* `plugin_id` (`Optional[str]`): ID of the plugin whose dispatcher is being removed. Pass `None` to infer it from the caller's plugin file.
-
-**Example**
-
-```python
-zwylib.command_manager.remove_dispatcher(__id__)
-```
-
----
-
-#### `sort_dispatchers`
-
-```python
-CommandManager.sort_dispatchers()
-```
-
-Re-sorts all registered dispatchers by their `commands_priority`, highest first. Called automatically whenever a new dispatcher is created — you shouldn't normally need to call this yourself.
+* `zwylib.MissingRequiredArgumentsError`: A command function has fewer than two parameters, or an error handler doesn't have three.
+* `zwylib.InvalidTypeError`: An unsupported argument annotation or a wrong return annotation.
+* `zwylib.WrongArgumentAmountError`: The message has too few or too many arguments.
+* `zwylib.CannotCastError`: An argument can't be cast to its type.
 
 ## `zwylib.Dispatcher`
 
-```python
-zwylib.command_manager.get_dispatcher(__id__): Dispatcher
-```
+The commands of one plugin under one prefix. Get it with [`PluginContext.dispatcher`](/plugin-context#dispatcher).
 
-A class returned by [`zwylib.command_manager.get_dispatcher`](/commands#get_dispatcher), responsible for registering commands under the current plugin ID. Should only be obtained via `get_dispatcher`.
+### Properties
+
+* `plugin_id` (`str`): The owner plugin.
+* `prefix` (`str`): The command prefix.
+* `commands_priority` (`int`): Dispatchers with a higher priority are checked first.
 
 ### Methods
-
-#### `set_prefix`
-
-```python
-Dispatcher.set_prefix(prefix: str)
-```
-
-Sets the prefix for all commands registered via this dispatcher. The prefix **saves** between exteraGram sessions. Fails silently (with a log entry) if `prefix` is empty or contains spaces.
-
-**Parameters**
-* `prefix` (`str`): New command prefix.
-
-**Example**
-
-```python
-dispatcher.set_prefix("/")
-```
-
----
 
 #### `register_command`
 
 ```python
-@dispatcher.register_command(name: str, aliases: List[str] = None)
+@Dispatcher.register_command(name: str, aliases: Optional[List[str]] = None)
 ```
 
-Decorator to register a command.
-
-Arguments `params` and `account` are required. The return type must be `HookResult`, unless the command function is a coroutine function — see [Async Commands](#async-commands).
-
-**Parameters**
-* `name` (`str`): Command name. Cannot be empty or contain spaces.
-* `aliases` (`List[str]`, optional): Additional names that also invoke this command.
-
-**Raises**
-* `MissingRequiredArguments`: If `params` or `account` are missing.
-* `InvalidTypeError`: If parameter types are unsupported or return type is not `HookResult` (for sync commands).
-
-**Example**
-
-```python
-@dispatcher.register_command("hello", aliases=["hi"])
-def test_command(params: Any, account: int) -> HookResult:
-    params.message = "Hi!"
-    return HookResult(strategy=HookStrategy.MODIFY, params=params)
-```
+Registers the decorated function as a command and returns the command object, which has `subcommand`, `stub_subcommand` and `register_error_handler`.
 
 ---
 
 #### `register_stub_command`
 
 ```python
-Dispatcher.register_stub_command(name: str) -> _Command
+Dispatcher.register_stub_command(name: str)
 ```
 
-Registers a command with no behavior of its own, meant purely as a namespace for subcommands. Invoking it directly shows an informational bulletin instead of doing nothing. See [Stub Commands](#stub-commands).
-
-**Parameters**
-* `name` (`str`): Command name.
-
-**Example**
-
-```python
-settings_cmd = dispatcher.register_stub_command("settings")
-```
+Registers a [stub command](#stub-commands) and returns it.
 
 ---
 
 #### `unregister_command`
 
 ```python
-Dispatcher.unregister_command(name: str)
+Dispatcher.unregister_command(name: str) -> None
 ```
 
-Removes a previously registered command (and all of its subcommands) from this dispatcher.
+Removes the command registered under `name`, with its subcommands. Aliases are separate names: unregister them too.
 
-**Parameters**
-* `name` (`str`): Name of the command to remove.
+---
 
-**Example**
+#### `set_prefix`
 
 ```python
-dispatcher.unregister_command("my_command")
+Dispatcher.set_prefix(prefix: str) -> None
 ```
 
-## `zwylib._Command`
+Changes the prefix. The new prefix is saved and used for your plugin from then on, even if `dispatcher()` is later called with another one. A prefix that is empty or contains spaces is rejected (an error is logged).
+
+---
+
+#### `set_priority`
 
 ```python
-@dispatcher.register_command(...): _Command
+Dispatcher.set_priority(priority: int) -> None
 ```
 
-The object returned by [`register_command`](#register_command), representing a single registered command. Used to attach subcommands and error handlers to it.
+Changes the priority of the dispatcher. Requires ZwyLib **3.1.1** or newer.
 
-### Methods
+## Command Object
+
+Returned by `register_command`, `register_stub_command`, `subcommand` and `stub_subcommand`.
 
 #### `subcommand`
 
 ```python
-@command.subcommand(name: str, aliases: List[str] = None)
+@command.subcommand(name: str, aliases: Optional[List[str]] = None)
 ```
 
-Decorator to register a nested subcommand under this command. Follows the same argument and return-type rules as [`register_command`](#register_command).
-
-**Parameters**
-* `name` (`str`): Subcommand name. Cannot be empty or contain spaces.
-* `aliases` (`List[str]`, optional): Additional names that also invoke this subcommand.
-
-**Example**
-
-```python
-@test_command.subcommand("sub")
-def test_subcommand(params: Any, account: int) -> HookResult:
-    ...
-```
+Registers the decorated function as a subcommand.
 
 ---
 
 #### `stub_subcommand`
 
 ```python
-_Command.stub_subcommand(name: str) -> _Command
+command.stub_subcommand(name: str)
 ```
 
-Registers a subcommand with no behavior of its own, meant purely as a namespace for further nested subcommands. See [Stub Commands](#stub-commands).
-
-**Parameters**
-* `name` (`str`): Subcommand name.
-
-**Example**
-
-```python
-group_cmd = test_command.stub_subcommand("group")
-```
+Registers a stub subcommand and returns it.
 
 ---
 
@@ -455,16 +240,4 @@ group_cmd = test_command.stub_subcommand("group")
 @command.register_error_handler
 ```
 
-Decorator to register an exception handler for this command (and any of its subcommands that don't define their own). See [Error Handling](#error-handling).
-
-**Raises**
-* `MissingRequiredArguments`: If the handler doesn't accept exactly `params`, `account`, and `error`.
-
-**Example**
-
-```python
-@test_command.register_error_handler
-def on_error(params: Any, account: int, error: Exception) -> HookResult:
-    params.message = f"Error: {error}"
-    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
-```
+Sets the [error handler](#error-handling) of the command.

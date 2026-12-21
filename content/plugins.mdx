@@ -1,51 +1,25 @@
 # Plugin Management
 
-`zwylib.PluginUtils` groups together helpers for looking up, installing, reloading, and inspecting plugins through exteraGram's `PluginsController`.
+`zwylib.PluginRegistry` looks up installed plugins and plugin engines; `zwylib.PluginInstaller` installs and reloads plugins. Both work with single-file `.plugin` plugins and Elyx (`.elyx`) plugins. They require ZwyLib **3.1.1** or newer.
 
-## `zwylib.PluginUtils`
-
-```python
-class PluginUtils
-```
+## `zwylib.PluginRegistry`
 
 ### Methods
 
 #### `get_plugin`
 
 ```python
-PluginUtils.get_plugin(plugin_id: str) -> Optional[Plugin]
+PluginRegistry.get_plugin(plugin_id: str) -> Optional[Plugin]
 ```
 
-Retrieves a plugin's (Java) `Plugin` model from `PluginsController` by its identifier — this describes the plugin's metadata and enabled state, not its running Python instance.
-
-**Parameters**
-* `plugin_id` (`str`): Identifier of the plugin to retrieve.
+Returns the Java `Plugin` model of an installed plugin (name, version, enabled state, error), or `None`.
 
 **Example**
 
 ```python
-plugin = zwylib.PluginUtils.get_plugin("example_plugin")
-if plugin:
-    print(f"Found plugin: {plugin}")
-```
-
----
-
-#### `get_plugin_instance`
-
-```python
-PluginUtils.get_plugin_instance(plugin_id: str) -> Optional[BasePlugin]
-```
-
-Retrieves the running Python `BasePlugin` instance for a loaded plugin.
-
-**Parameters**
-* `plugin_id` (`str`): Identifier of the plugin to retrieve.
-
-**Example**
-
-```python
-instance = zwylib.PluginUtils.get_plugin_instance("example_plugin")
+plugin = PluginRegistry.get_plugin("zwylib")
+if plugin is not None:
+    print(plugin.getName(), plugin.isEnabled())
 ```
 
 ---
@@ -53,94 +27,87 @@ instance = zwylib.PluginUtils.get_plugin_instance("example_plugin")
 #### `get_plugins`
 
 ```python
-PluginUtils.get_plugins() -> Optional[Dict[str, Plugin]]
+PluginRegistry.get_plugins() -> Optional[Dict[str, Plugin]]
 ```
 
-Returns a dict of all known plugins, keyed by plugin ID, mapped to their (Java) `Plugin` model.
+Returns all installed plugins as `{plugin_id: Plugin}`, or `None` if the list can't be read.
 
 **Example**
 
 ```python
-for plugin_id, plugin in zwylib.PluginUtils.get_plugins().items():
-    print(plugin_id, plugin.isEnabled())
+enabled = [plugin_id for plugin_id, plugin in (PluginRegistry.get_plugins() or {}).items() if plugin.isEnabled()]
 ```
+
+---
+
+#### `get_plugin_instance`
+
+```python
+PluginRegistry.get_plugin_instance(plugin_id: str) -> Optional[BasePlugin]
+```
+
+Returns the running `BasePlugin` object of a loaded single-file plugin (one run by the Python plugins engine), or `None`.
 
 ---
 
 #### `get_plugin_path`
 
 ```python
-PluginUtils.get_plugin_path(plugin_id: str) -> str
+PluginRegistry.get_plugin_path(plugin_id: str) -> str
 ```
 
-Builds the on-disk path to a plugin's `.py` source file, without checking whether it actually exists.
-
-**Parameters**
-* `plugin_id` (`str`): Identifier of the plugin.
-
-**Example**
-
-```python
-path = zwylib.PluginUtils.get_plugin_path("example_plugin")
-```
+Returns the path of the plugin's source: the main file of an Elyx plugin (as set in its `refmap.yml`), or `<plugins dir>/<plugin_id>.py` for a single-file plugin. The file is not checked for existence.
 
 ---
 
 #### `is_plugin_loaded_or_loading`
 
 ```python
-PluginUtils.is_plugin_loaded_or_loading(plugin_id: str) -> bool
+PluginRegistry.is_plugin_loaded_or_loading(plugin_id: str) -> bool
 ```
 
-Checks whether a plugin is currently enabled, or in the process of loading.
-
-**Parameters**
-* `plugin_id` (`str`): Identifier of the plugin.
-
-**Example**
-
-```python
-if zwylib.PluginUtils.is_plugin_loaded_or_loading("example_plugin"):
-    ...
-```
+`True` if the plugin is enabled or is being enabled right now.
 
 ---
 
-#### `reload_plugin`
+#### `get_engines`, `get_python_engine`
 
 ```python
-PluginUtils.reload_plugin(plugin_id: str) -> None
+PluginRegistry.get_engines() -> ConcurrentHashMap
+PluginRegistry.get_python_engine() -> PythonPluginsEngine
 ```
 
-Requests that the Python plugins engine reload a plugin from disk.
-
-**Parameters**
-* `plugin_id` (`str`): Identifier of the plugin to reload.
-
-**Example**
-
-```python
-zwylib.PluginUtils.reload_plugin("example_plugin")
-```
+Return the client's plugin engines (`{engine_key: engine}`) and the engine of single-file Python plugins.
 
 ---
+
+#### `get_plugin_engine_key`, `get_engine_key_for_file`
+
+```python
+PluginRegistry.get_plugin_engine_key(plugin_id: str) -> Optional[str]
+PluginRegistry.get_engine_key_for_file(file_path: str) -> Optional[str]
+```
+
+Return the key of the engine that runs an installed plugin, or of the engine that accepts a file; `None` if there is none.
+
+## `zwylib.PluginInstaller`
+
+### Methods
 
 #### `install_plugin`
 
 ```python
-PluginUtils.install_plugin(file_path: str) -> bool
+async PluginInstaller.install_plugin(file_path: str, timeout: Optional[float] = 300) -> bool
 ```
 
-Coroutine — installs a plugin from a local `.plugin`/`.py` file path, returning whether installation succeeded.
-
-**Parameters**
-* `file_path` (`str`): Path to the plugin file on disk.
+Installs (or updates) a plugin from a `.plugin` or `.elyx` file, using the engine that accepts the file. Returns `True` on success; on failure or after `timeout` seconds, logs the reason and returns `False`. The installation runs on a separate thread, so the installed plugin is not tied to the lifecycle of the plugin that called it.
 
 **Example**
 
 ```python
-async def install():
-    success = await zwylib.PluginUtils.install_plugin("/sdcard/Download/example_plugin.plugin")
+async def install(path: str):
+    if await PluginInstaller.install_plugin(path):
+        bulletin.show_success("Installed")
 ```
 
 ---
@@ -148,45 +115,33 @@ async def install():
 #### `async_download_and_install_plugin`
 
 ```python
-PluginUtils.async_download_and_install_plugin(
-    msg_obj: MessageObject,
-    plugin_id: str,
-    skip_media_download=False,
-    max_tries=3
-) -> None
+async PluginInstaller.async_download_and_install_plugin(msg_obj: MessageObject, plugin_id: str, skip_media_download: bool = False, max_tries: int = 3) -> bool
 ```
 
-Coroutine — downloads a plugin file attached to a message (if not already downloaded) and installs it. Retries the download up to `max_tries` times, waiting for it to complete via [`ensure_media_downloaded`](#zwylibensure_media_downloaded) before giving up.
+Downloads the file attached to `msg_obj` (with up to `max_tries` attempts) and installs it as an update of `plugin_id`. If the plugin is installed by another engine than the one that accepts the file, the installation is refused. Returns `True` on success.
 
-**Parameters**
-* `msg_obj` (`MessageObject`): Message whose attached document is the plugin file.
-* `plugin_id` (`str`): Identifier of the plugin being installed, used for logging.
-* `skip_media_download` (`bool`, default `False`): If `True`, assumes the file is already downloaded and skips straight to installation.
-* `max_tries` (`int`, default `3`): Maximum number of download attempts.
+---
 
-**Example**
+#### `reload_plugin`
 
 ```python
-async def install_from_message(msg_obj):
-    await zwylib.PluginUtils.async_download_and_install_plugin(msg_obj, "example_plugin")
+PluginInstaller.reload_plugin(plugin_id: str) -> None
 ```
+
+Turns the plugin off and on again. Does nothing (with a warning in the log) if the plugin is not installed.
 
 ## `zwylib.ensure_media_downloaded`
 
 ```python
-zwylib.ensure_media_downloaded(msg_obj: MessageObject) -> bool
+async zwylib.ensure_media_downloaded(msg_obj: MessageObject) -> bool
 ```
 
-Coroutine — makes sure a message's attached media (photo or document) is fully downloaded to disk, downloading it first if necessary, and returns whether it's now available. Used internally by the auto-updater and [`async_download_and_install_plugin`](#async_download_and_install_plugin), but generally useful whenever a plugin needs guaranteed local access to a message's attachment.
-
-**Parameters**
-* `msg_obj` (`MessageObject`): The message whose media should be ensured downloaded.
+Makes sure the photo or document of `msg_obj` is downloaded, downloading it if needed. Returns `True` when the file is on disk, `False` if the message has no media, the download failed or did not finish in 10 minutes.
 
 **Example**
 
 ```python
-async def read_attached_file(msg_obj):
-    if not await zwylib.ensure_media_downloaded(msg_obj):
-        return
-    # the file is now safely on disk
+async def save_attachment(msg_obj):
+    if await zwylib.ensure_media_downloaded(msg_obj):
+        print("Downloaded")
 ```

@@ -1,145 +1,93 @@
 # Hooks
 
-`zwylib.HookUtils` wraps exteraGram's Xposed-based method hooking with a friendlier, function-based API, plus a few reflection helpers for finding and reading Java members. Hooking is automatically skipped (and returns `None`) while the client's Plugins Safe Mode is enabled.
+ZwyLib wraps exteraGram's Xposed-based method hooking in two classes: `zwylib.Hooks` installs hooks with plain callback functions, and `zwylib.Reflection` finds the methods to hook. Hooks are installed through the client's `BasePlugin.hook_method`, so they are removed automatically when the owning plugin is unloaded, and nothing is hooked while Plugins Safe Mode is on.
+
+`Hooks` and `Reflection` require ZwyLib **3.1.1** or newer; [decorator hooks](#decorator-hooks) require **3.2.1**.
 
 ## Getting Started
 
 ```python
 # ... metadata and zwylib import ...
 
-from zwylib import HookUtils
+from zwylib import Hooks, Reflection
+from java import jclass
 
-def on_before_send(param):
-    print("About to call the hooked method:", param.args)
+
+def on_did_press_url(param):
+    print("Pressed URL:", param.args[0])
+
 
 class MyPlugin(BasePlugin):
     def on_plugin_load(self):
-        method = SomeJavaClass.getClass().getDeclaredMethod("someMethod", ...)
-        self.unhook = HookUtils.hook_before(method, on_before_send)
-
-    def on_plugin_unload(self):
-        if self.unhook:
-            HookUtils.unhook(self.unhook)
+        chat_activity = jclass("org.telegram.ui.ChatActivity")
+        method = Reflection.find_method_by_args_count(chat_activity, "didPressMessageUrl", 4)
+        if method:
+            Hooks.hook_before(method, on_did_press_url)
 ```
 
-## `zwylib.HookUtils`
+The owner of a hook is your plugin: `Hooks` finds it from the call stack. To set it explicitly, pass `owner=__id__`, or use the same methods of [`PluginContext`](/plugin-context#hooks).
 
-```python
-class HookUtils
-```
+## `zwylib.Hooks`
 
 ### Methods
+
+#### `hook_before`, `hook_after`, `hook_replace`
+
+```python
+Hooks.hook_before(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+Hooks.hook_after(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+Hooks.hook_replace(member: Member, callback: (MethodHookParam) -> Any, **kwargs) -> Optional[XC_MethodHook.Unhook]
+```
+
+Hook `member` to run `callback` before the original method, after it, or instead of it. `callback` receives the Xposed `MethodHookParam` (`param.thisObject`, `param.args`, `param.getResult()`, `param.setResult(...)`). For `hook_replace`, the value returned by `callback` becomes the method's result.
+
+An exception raised in `callback` is logged and does not reach the hooked method. If `callback` returns a coroutine, it is run on ZwyLib's [event loop](/async).
+
+Returns the `Unhook` object, or `None` if the hook was not installed: `member` or `callback` is wrong (a warning is logged), the owner plugin is not found or is not active.
+
+**Parameters**
+* `member` (`Member`): The Java `Method` or `Constructor` to hook.
+* `callback`: The function to run.
+* `owner` (`str`, keyword): ID of the plugin that owns the hook. Found from the call stack if omitted.
+* `priority` (`Optional[int]`, keyword): Hook priority.
+* `before_filters` / `after_filters` (`Optional[List[Any]]`, keyword): Filters that limit when the callback runs, as in `BasePlugin.hook_method`.
+* `raise_errors` (`bool`, keyword, default `False`): Raise instead of returning `None`: `TypeError` for a wrong `member` or `callback`, [`HookOwnerNotFoundError`](#errors) or [`HookNotActiveError`](#errors).
+
+**Example**
+
+```python
+method = Reflection.find_method_by_args_count(jclass("org.telegram.messenger.MessageObject"), "isOut")
+Hooks.hook_after(method, lambda param: print("isOut:", param.getResult()))
+```
+
+---
 
 #### `hook`
 
 ```python
-HookUtils.hook(
+Hooks.hook(
     plugin_id: str,
     method_or_constructor: Member,
     xposed_hook: Optional[Any] = None,
     priority: Optional[int] = None,
     *,
-    before: Optional[(XC_MethodHook.MethodHookParam) -> None] = None,
-    after: Optional[(XC_MethodHook.MethodHookParam) -> None] = None,
+    before: Optional[Callable] = None,
+    after: Optional[Callable] = None,
     before_filters: Optional[List[Any]] = None,
-    after_filters: Optional[List[Any]] = None
+    after_filters: Optional[List[Any]] = None,
+    raise_errors: bool = False
 ) -> Optional[XC_MethodHook.Unhook]
 ```
 
-An equivalent to [`BasePlugin.hook()`](https://plugins.exteragram.app/docs/plugin-class), but without using a class instance.
-Low-level entry point for hooking a Java method or constructor. Accepts either a full `xposed_hook` object (a `MethodHook`, `MethodReplacement`, or `BaseHook`-style instance) or plain `before`/`after` callables — you'll usually want one of the more convenient [`hook_before`](#hook_before), [`hook_after`](#hook_after), or [`hook_replace`](#hook_replace) instead. Registers the resulting hook with `PluginsController` so it's automatically removed when the plugin unloads.
-
-**Parameters**
-* `plugin_id` (`str`): ID of the plugin performing the hook.
-* `method_or_constructor` (`Member`): The Java `Method` or `Constructor` to hook.
-* `xposed_hook` (`Optional[Any]`, default `None`): A pre-built hook object.
-* `priority` (`Optional[int]`, default `None`): Hook priority, if applicable.
-* `before` (keyword-only, optional): Callback run before the original method.
-* `after` (keyword-only, optional): Callback run after the original method.
-* `before_filters` / `after_filters` (keyword-only, optional): Argument filters restricting when `before`/`after` run.
+The low-level form, an equivalent of [`BasePlugin.hook_method()`](https://plugins.exteragram.app/docs/plugin-class) that does not need the plugin instance. Accepts a ready hook object (`MethodHook`, `MethodReplacement`) or raw `before`/`after` callables, whose exceptions are not caught.
 
 **Raises**
-* `TypeError`: If none of `xposed_hook`, `before`, or `after` are provided.
+* `TypeError`: If none of `xposed_hook`, `before` or `after` is given.
 
 **Example**
 
 ```python
-HookUtils.hook(__id__, method, before=lambda param: print(param.args))
-```
-
----
-
-#### `hook_before`
-
-```python
-HookUtils.hook_before(
-    member: Member,
-    callback: (XC_MethodHook.MethodHookParam) -> None,
-    **kwargs
-) -> Optional[XC_MethodHook.Unhook]
-```
-
-Hooks `member` to run `callback` right before the original method executes. The calling plugin's ID is inferred automatically from the call stack. `callback` is automatically wrapped so any exception it raises is caught and logged instead of crashing the hooked method.
-
-**Parameters**
-* `member` (`Member`): The Java `Method` or `Constructor` to hook.
-* `callback` ((`XC_MethodHook.MethodHookParam`) -> `None`): Function to run before the original method.
-* `**kwargs`: Forwarded to [`hook`](#hook) (e.g. `priority`, `before_filters`).
-
-**Example**
-
-```python
-HookUtils.hook_before(method, lambda param: print("before!"))
-```
-
----
-
-#### `hook_after`
-
-```python
-HookUtils.hook_after(
-    member: Member,
-    callback: (XC_MethodHook.MethodHookParam) -> None,
-    **kwargs
-) -> Optional[XC_MethodHook.Unhook]
-```
-
-Hooks `member` to run `callback` right after the original method executes. The calling plugin's ID is inferred automatically from the call stack.
-
-**Parameters**
-* `member` (`Member`): The Java `Method` or `Constructor` to hook.
-* `callback` ((`XC_MethodHook.MethodHookParam`) -> `None`): Function to run after the original method.
-* `**kwargs`: Forwarded to [`hook`](#hook) (e.g. `priority`, `after_filters`).
-
-**Example**
-
-```python
-HookUtils.hook_after(method, lambda param: print("after!", param.getResult()))
-```
-
----
-
-#### `hook_replace`
-
-```python
-HookUtils.hook_replace(
-    member: Member,
-    callback: (XC_MethodHook.MethodHookParam) -> None,
-    **kwargs
-) -> Optional[XC_MethodHook.Unhook]
-```
-
-Hooks `member` so `callback` entirely replaces the original method's implementation. The calling plugin's ID is inferred automatically from the call stack.
-
-**Parameters**
-* `member` (`Member`): The Java `Method` or `Constructor` to hook.
-* `callback` ((`XC_MethodHook.MethodHookParam`) -> `None`): Function that replaces the original method.
-* `**kwargs`: Forwarded to [`hook`](#hook) (e.g. `priority`).
-
-**Example**
-
-```python
-HookUtils.hook_replace(method, lambda param: param.setResult(None))
+Hooks.hook(__id__, method, before=lambda param: print(param.args))
 ```
 
 ---
@@ -147,58 +95,37 @@ HookUtils.hook_replace(method, lambda param: param.setResult(None))
 #### `unhook`
 
 ```python
-HookUtils.unhook(unhook: XC_MethodHook.Unhook, plugin_id: Optional[str] = None) -> None
+Hooks.unhook(unhook: XC_MethodHook.Unhook, plugin_id: Optional[str] = None) -> None
 ```
 
-Removes a previously installed hook.
+Removes a hook. `plugin_id` is found from the call stack if omitted.
 
-**Parameters**
-* `unhook` (`XC_MethodHook.Unhook`): The unhook handle returned by `hook`/`hook_before`/`hook_after`/`hook_replace`.
-* `plugin_id` (`Optional[str]`, default `None`): ID of the plugin that owns the hook. Inferred automatically from the call stack if omitted.
+### Errors
 
----
+Raised only with `raise_errors=True`:
 
-#### `get_private_field`
+* `zwylib.HookError`: The base class of the errors below.
+* `zwylib.HookOwnerNotFoundError`: The plugin that should own the hook is not loaded.
+* `zwylib.HookNotActiveError`: The plugin is loaded but not active (not loaded yet, already unloaded, or Plugins Safe Mode is on).
 
-```python
-HookUtils.get_private_field(obj: JObject, field_name: str) -> Optional[Any]
-```
+## `zwylib.Reflection`
 
-Reads a private (or otherwise inaccessible) field's value off a Java object via reflection, walking up the class hierarchy until it finds a declaring class for `field_name`.
+Finders search the class and then its superclasses, make the method accessible and cache the result. If nothing is found, they log a warning and return `None`.
 
-**Parameters**
-* `obj` (`JObject`): The Java object to read from.
-* `field_name` (`str`): Name of the field to read.
-
-**Example**
-
-```python
-contacts = HookUtils.get_private_field(adapter, "contacts")
-```
-
----
+### Methods
 
 #### `find_method_by_args_count`
 
 ```python
-HookUtils.find_method_by_args_count(
-    clazz: Union[JClass, JavaClass],
-    method_name: str,
-    args_count: int = 0
-) -> Optional[Method]
+Reflection.find_method_by_args_count(clazz: JClass | JavaClass, method_name: str, args_count: int = 0) -> Optional[Method]
 ```
 
-Finds a declared method by name and parameter count, and makes it accessible.
-
-**Parameters**
-* `clazz` (`Union[JClass, JavaClass]`): The Java class to search.
-* `method_name` (`str`): Name of the method to find.
-* `args_count` (`int`, default `0`): Exact number of parameters the method must have.
+Finds a method by name and number of parameters. `clazz` can be a `java.lang.Class` or a class from `jclass(...)`.
 
 **Example**
 
 ```python
-method = HookUtils.find_method_by_args_count(SomeClass.getClass(), "onCreate", 1)
+method = Reflection.find_method_by_args_count(jclass("org.telegram.ui.ChatActivity"), "didPressMessageUrl", 4)
 ```
 
 ---
@@ -206,24 +133,16 @@ method = HookUtils.find_method_by_args_count(SomeClass.getClass(), "onCreate", 1
 #### `find_method_by_args`
 
 ```python
-HookUtils.find_method_by_args(
-    clazz: Union[JClass, JavaClass],
-    method_name: str,
-    python_arg_types: List[JClass]
-) -> Optional[Method]
+Reflection.find_method_by_args(clazz: JClass | JavaClass, method_name: str, python_arg_types: List[JClass]) -> Optional[Method]
 ```
 
-Finds a declared method by name and exact parameter types, and makes it accessible.
-
-**Parameters**
-* `clazz` (`Union[JClass, JavaClass]`): The Java class to search.
-* `method_name` (`str`): Name of the method to find.
-* `python_arg_types` (`List[JClass]`): Expected parameter types, in order.
+Finds a method by name and exact parameter types (`java.lang.Class` objects, in order).
 
 **Example**
 
 ```python
-method = HookUtils.find_method_by_args(SomeClass.getClass(), "setValue", [jint])
+controller = jclass("org.telegram.messenger.MessagesController")
+method = Reflection.find_method_by_args(controller, "getChat", [jclass("java.lang.Long").getClass()])
 ```
 
 ---
@@ -231,17 +150,44 @@ method = HookUtils.find_method_by_args(SomeClass.getClass(), "setValue", [jint])
 #### `find_max_args_method`
 
 ```python
-HookUtils.find_max_args_method(clazz: Union[JClass, JavaClass], method_name: str) -> Optional[Method]
+Reflection.find_max_args_method(clazz: JClass | JavaClass, method_name: str) -> Optional[Method]
 ```
 
-Finds the overload of `method_name` with the most parameters, and makes it accessible. Useful when a method has several overloads and you want the most complete one without knowing its exact signature.
+Finds the overload of `method_name` with the most parameters. Useful when a method has several overloads and the longest one is the one the others call.
 
-**Parameters**
-* `clazz` (`Union[JClass, JavaClass]`): The Java class to search.
-* `method_name` (`str`): Name of the method to find.
+---
 
-**Example**
+#### `get_private_field`
 
 ```python
-method = HookUtils.find_max_args_method(SomeClass.getClass(), "someOverloadedMethod")
+Reflection.get_private_field(obj: JObject, field_name: str) -> Optional[Any]
 ```
+
+Reads a private field of a Java object, searching superclasses too. The same function as `hook_utils.get_private_field` of the client SDK. To read and write several private fields or call private methods, [mirrors](/mirrors) are more convenient.
+
+## Decorator Hooks
+
+Hooks can also be declared with decorators of [`PluginContext`](/plugin-context#decorator-hooks) and installed with one call. The callback receives a `HookCall` instead of the raw `MethodHookParam`, and the target can be given as a `(class name, method name)` tuple or a [mirror](/mirrors) method, without looking the method up first.
+
+```python
+# ... metadata and zwylib import ...
+
+ctx = zwylib.plugin_context(__id__)
+
+
+@ctx.after(("org.telegram.ui.ChatActivity", "onFragmentCreate"))
+def on_chat_opened(call):
+    print("Opened chat", call.this.getDialogId())
+
+
+@ctx.on_init("org.telegram.ui.ChatActivity")
+def on_chat_created(call):
+    print("New ChatActivity", call.this)
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        ctx.install_hooks()
+```
+
+See [Plugin Context](/plugin-context#decorator-hooks) for `before`, `after`, `replace`, `on_init`, `scope` and the `HookCall` object.

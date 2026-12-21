@@ -1,0 +1,107 @@
+# Mirrors
+
+A mirror is a small Python class that describes the private members of a Java class you need. Wrap an object in it, and private fields read and write like attributes, while private methods are called like Python methods. ZwyLib finds the members by reflection on first use, searches superclasses too and caches the result.
+
+Requires ZwyLib **3.2.1** or newer.
+
+## Getting Started
+
+```python
+# ... metadata and zwylib import ...
+
+from client_utils import get_last_fragment
+from zwylib import Mirror, field, method
+
+
+class Chat(Mirror, java="org.telegram.ui.ChatActivity"):
+    dialog_id = field()
+    chat_mode = field("chatMode")
+    paused = field()
+    check_scroll_for_load = method("checkScrollForLoad", args=1)
+
+
+chat = Chat(get_last_fragment())
+print(chat.dialog_id, chat.chat_mode)
+chat.paused = False
+chat.check_scroll_for_load(True)
+print(chat.getParentActivity())  # public members of the object work as usual
+```
+
+## `zwylib.Mirror`
+
+```python
+class MyMirror(Mirror, java=<class>):
+    ...
+
+MyMirror(obj)
+```
+
+The base class of mirrors. `java` is the Java class the mirror describes: a full class name, a `java.lang.Class` or a class from `jclass(...)`. It is resolved on first use.
+
+A mirror instance wraps one Java object (`obj`). Attributes declared with [`field`](#zwylibfield) and [`method`](#zwylibmethod) go through reflection; any other attribute is read from and written to the wrapped object, so its public methods and fields stay available. Two mirrors of the same object are equal. Passing a mirror where a Java object is expected by ZwyLib (another mirror, a field value, a method argument) unwraps it.
+
+A mirror can be a hook target: hooks of [`PluginContext`](/plugin-context#decorator-hooks) accept a mirror `method` or a `(MirrorClass, "methodName")` tuple, and then `call.this` is already wrapped in the mirror.
+
+```python
+ctx = zwylib.plugin_context(__id__)
+
+
+@ctx.after(Chat.check_scroll_for_load)
+def on_check_scroll(call):
+    print("Scroll check in", call.this.dialog_id)
+```
+
+## `zwylib.field`
+
+```python
+field(java_name: Optional[str] = None, *, static: bool = False)
+```
+
+Declares a field of the mirrored class. Reading the attribute returns the field's value; assigning sets it.
+
+**Parameters**
+* `java_name` (`Optional[str]`): Name of the Java field. Defaults to the attribute name.
+* `static` (`bool`, default `False`): The field is static; it can then be read from the mirror class itself (`MyMirror.some_field`).
+
+Primitive fields (`int`, `long`, `boolean`, ...) are written with typed setters, so a Python `int` assigned to a `long` or an `int` field gets the right Java type.
+
+## `zwylib.method`
+
+```python
+method(java_name: Optional[str] = None, *, args: Optional[int] = None, types: Optional[tuple | list] = None)
+```
+
+Declares a method of the mirrored class. Reading the attribute from a mirror instance gives a callable bound to the wrapped object.
+
+**Parameters**
+* `java_name` (`Optional[str]`): Name of the Java method. Defaults to the attribute name.
+* `args` (`Optional[int]`): Number of parameters, to pick one overload.
+* `types` (`Optional[tuple | list]`): Exact parameter types, to pick one overload: full class names, `java.lang.Class` objects, `jclass(...)` classes or mirror classes.
+
+Without `args` and `types`, the overload with the most parameters is used.
+
+Arguments are converted to the declared parameter types (`int` to `jint` or `jlong`, and so on), so plain Python values can be passed.
+
+### Bound Method
+
+* `mirror.some_method(*args)`: Calls the method. If the method is hooked, the hooks run.
+* `mirror.some_method.original(*args)`: Calls the original method, skipping all hooks. Useful inside a `replace` hook of the same method.
+* `MyMirror.some_method.member`: The `java.lang.reflect.Method` itself.
+
+## `zwylib.Private`
+
+```python
+Private(obj)
+```
+
+Quick access to private fields of any object without declaring a mirror: `Private(obj).name` reads the field `name`, `Private(obj).name = value` writes it. Fields are searched in superclasses too.
+
+```python
+from zwylib import Private
+
+contacts = Private(adapter).contacts
+```
+
+## `zwylib.ReflectionError`
+
+Raised when a declared field or method is not found (on first access, not when the mirror class is created), when a mirror has no `java` class, or when a class name cannot be resolved. A hook whose target cannot be resolved is not installed and only logs a warning.

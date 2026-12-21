@@ -1,0 +1,162 @@
+# Update Signing
+
+ZwyLib installs an [auto-update](/autoupdater) only if the new file is signed with a key that the installed version of the plugin trusts. This way, a post edited by someone else, or a file swapped in the channel, can't replace your plugin on users' devices. Plugins installed by hand are not checked.
+
+Requires ZwyLib **3.2.1** or newer.
+
+## In Short
+
+1. Create an EC P-256 key pair once. Keep the private key secret.
+2. Put the public key into your plugin as `__update_pubkey__`.
+3. Sign every file you publish for auto-updates, after the last change to it.
+
+A plugin without `__update_pubkey__` is checked against the keys of ZwyLib's author, so a third-party plugin without its own key **is not auto-updated**: the user is told to update it by hand.
+
+## Keys
+
+The algorithm is ECDSA on the P-256 curve (`secp256r1`, `prime256v1`) with SHA-256.
+
+The public key is written as base64 of its DER `SubjectPublicKeyInfo` (the X.509 public key format); it is about 124 characters long and starts with `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE`.
+
+With OpenSSL:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out update_key.pem
+openssl ec -in update_key.pem -pubout -outform DER | openssl base64 -A
+```
+
+With Python and the [`cryptography`](https://pypi.org/project/cryptography/) package:
+
+```python
+import base64
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+key = ec.generate_private_key(ec.SECP256R1())
+with open("update_key.pem", "wb") as f:
+    f.write(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ))
+
+public = key.public_key().public_bytes(
+    serialization.Encoding.DER,
+    serialization.PublicFormat.SubjectPublicKeyInfo,
+)
+print(base64.b64encode(public).decode())
+```
+
+Both print the public key for `__update_pubkey__`.
+
+## `__update_pubkey__`
+
+A module-level assignment of a string or a list of strings, each a public key in the format above:
+
+```python
+__update_pubkey__ = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+# or several keys, any of them can sign:
+__update_pubkey__ = ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."]
+```
+
+* `.plugin`: anywhere at the top level of the file, next to the other metadata.
+* `.elyx`: at the top level of the main file named in `refmap.yml`.
+
+ZwyLib reads the value without running the code, so it must be a plain literal, not an expression or an imported name.
+
+## Signature Format
+
+The signature is a DER-encoded ECDSA-SHA256 signature, written in base64. It signs a prefix that names the format, followed by the file content in a fixed form.
+
+### `.plugin`
+
+The signature is the last line of the file, after an empty line:
+
+```python
+# ... the whole plugin ...
+
+# zwysig: MEUCIQD...
+```
+
+The signed message is `b"zwysig-v1\0plugin\0"` followed by the file text in UTF-8, prepared like this:
+
+1. `\r\n` line endings are replaced with `\n`.
+2. Whitespace at the end of the file is removed.
+3. If the last line starts with `# zwysig:`, it is removed, and whitespace at the end is removed again.
+
+So line endings, trailing newlines and an old signature line don't matter, but any other change, even inside a comment, breaks the signature.
+
+### `.elyx`
+
+The signature is stored in the zip comment of the archive as `zwysig:<base64 signature>`. The signed message is `b"zwysig-v1\0elyx\0"` followed by the archive bytes without the comment, with the comment length in the end-of-central-directory record set to zero. Any comment the archive had is replaced.
+
+The archive must be a regular zip: Zip64 and multi-part archives are not supported, and nothing may follow the comment.
+
+## Signing Script
+
+This script signs a `.plugin` or `.elyx` file in place with a PEM private key (from either command above). Run it after the last change to the file; signing again replaces the old signature.
+
+```python
+import base64
+import struct
+import sys
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+
+def plugin_body(data: bytes) -> bytes:
+    lines = data.decode("utf-8").replace("\r\n", "\n").rstrip().split("\n")
+    if lines[-1].startswith("# zwysig:"):
+        lines.pop()
+    return "\n".join(lines).rstrip().encode("utf-8")
+
+
+def sign_plugin(data: bytes, key) -> bytes:
+    body = plugin_body(data)
+    signature = key.sign(b"zwysig-v1\0plugin\0" + body, ec.ECDSA(hashes.SHA256()))
+    return body + b"\n\n# zwysig: " + base64.b64encode(signature) + b"\n"
+
+
+def sign_elyx(data: bytes, key) -> bytes:
+    eocd = data.rfind(b"PK\x05\x06")
+    unsigned = data[:eocd + 20] + b"\0\0"
+    signature = key.sign(b"zwysig-v1\0elyx\0" + unsigned, ec.ECDSA(hashes.SHA256()))
+    comment = b"zwysig:" + base64.b64encode(signature)
+    return unsigned[:-2] + struct.pack("<H", len(comment)) + comment
+
+
+if __name__ == "__main__":
+    key_path, file_path = sys.argv[1], sys.argv[2]
+    with open(key_path, "rb") as f:
+        key = serialization.load_pem_private_key(f.read(), password=None)
+    with open(file_path, "rb") as f:
+        data = f.read()
+    sign = sign_elyx if data.startswith(b"PK\x03\x04") else sign_plugin
+    with open(file_path, "wb") as f:
+        f.write(sign(data, key))
+```
+
+```bash
+python sign_update.py update_key.pem my_plugin.plugin
+python sign_update.py update_key.pem my_plugin.elyx
+```
+
+## Which Keys Are Trusted
+
+An update is checked against the keys declared by the version that is **installed** on the device, not by the new file:
+
+* The installed version declares `__update_pubkey__`: the new file must be signed with one of those keys.
+* The installed version declares no keys: the new file must be signed by ZwyLib's author. For third-party plugins this means auto-updates stop until the user installs a version with `__update_pubkey__` by hand.
+
+Whatever the new version declares is trusted from the next update on. Installing a file by hand bypasses the check and makes the keys of that file the trusted ones.
+
+## Changing Keys
+
+To move to a new key:
+
+1. Release a version signed with the **old** key that declares both keys (or only the new one) in `__update_pubkey__`.
+2. Sign the following releases with the new key.
+
+ZwyLib only sees the file currently attached to the post, so a user still on a version that trusts only the old key will reject a file signed with the new one. Switch to the new key only after the release from step 1 has had time to reach your users. If the private key is lost, users can only get new versions by installing them by hand, so keep a backup key in the list from the start.

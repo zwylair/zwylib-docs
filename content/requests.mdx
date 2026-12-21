@@ -1,167 +1,87 @@
 # Requests
 
+`zwylib.Requests` sends Telegram API requests and awaits their responses; `zwylib.ChatAdmin` wraps common admin actions in groups and channels. Most methods are coroutines: `await` them inside a coroutine, or start them from synchronous code (a hook, a command) with [`async_manager.submit`](/async#submit).
+
+Every method takes a keyword `account`: the index of the logged-in account to send the request from. By default the current account is used. `account`, `RequestError`, `ChatAdmin` and the `request_timeout`/`flood_wait_retries` options require ZwyLib **3.1.1** or newer.
+
+## Getting Started
+
+```python
+# ... metadata and zwylib import ...
+
+from zwylib import Requests, RequestError, async_manager
+from org.telegram.tgnet import TLRPC
+
+
+async def load_config():
+    try:
+        config = await Requests.async_send(TLRPC.TL_help_getConfig(), request_timeout=10)
+        print(config.dc_options.size(), "data centers")
+    except RequestError as e:
+        print("Request failed:", e.code, e.text)
+
+
+async_manager.submit(load_config())
+```
+
 ## `zwylib.Requests`
 
-```python
-class Requests
-```
-
-A utility class providing static/class methods for interacting with Telegram's API. Most methods are coroutine functions (`async def`) and must be `await`-ed, or scheduled via [`zwylib.async_manager.run_task`](/async#run_task) from synchronous code (e.g. from a hook).
-
 ### Methods
-
-#### `send`
-
-```python
-Requests.send(req: TLObject, callback: Optional[Callable], delay: Optional[int] = None, **kwargs) -> None
-```
-
-Low-level, callback-based way to send a raw TL request. Any additional keyword arguments are set as attributes on `req` before sending, matching the fields in the corresponding [TL schema](https://core.telegram.org/methods). Prefer [`async_send`](#async_send) unless you specifically need the callback style.
-
-**Parameters**
-* `req` (`TLObject`): The request object to send.
-* `callback` (`Optional[(TLObject, TLRPC.TL_error) -> None]`): Called with the response (or `None`) and an error (or `None`).
-* `delay` (`Optional[int]`, default `None`): Delay in milliseconds before sending the request.
-* `**kwargs`: Additional fields set on `req` before it's sent.
-
-**Example**
-
-```python
-def on_response(response, error):
-    print(response, error)
-
-zwylib.Requests.send(TLRPC.TL_help_getConfig(), on_response)
-```
-
----
 
 #### `async_send`
 
 ```python
-Requests.async_send(req: TLObject, delay: Optional[int] = None, **kwargs) -> TLObject
+async Requests.async_send(
+    req: TLObject,
+    delay: Optional[int] = None,
+    *,
+    request_timeout: Optional[float] = None,
+    flood_wait_retries: int = 0,
+    max_flood_wait: float = 60,
+    account: Optional[int] = None,
+    **kwargs
+) -> TLObject
 ```
 
-Coroutine version of [`send`](#send) — awaits the response instead of taking a callback, and raises an `Exception` (with the TL error code/text) if the request fails. This is the primitive most other `Requests` methods are built on.
+Sends `req` and returns the response. Extra keyword arguments are set as fields of `req` before sending, as named in the [TL schema](https://core.telegram.org/methods). If the response contains updates, they are applied to the app's local state (see [`process_updates`](#zwylibprocess_updates)).
 
 **Parameters**
-* `req` (`TLObject`): The request object to send.
-* `delay` (`Optional[int]`, default `None`): Delay in milliseconds before sending the request.
-* `**kwargs`: Additional fields set on `req` before it's sent.
+* `req` (`TLObject`): The request to send.
+* `delay` (`Optional[int]`, default `None`): Delay in milliseconds before sending.
+* `request_timeout` (`Optional[float]`, keyword): Seconds to wait for the response; `asyncio.TimeoutError` is raised after that.
+* `flood_wait_retries` (`int`, keyword, default `0`): How many times to wait and resend after a `FLOOD_WAIT_X` error.
+* `max_flood_wait` (`float`, keyword, default `60`): The longest flood wait, in seconds, that is waited out; a longer one is raised at once.
+* `account` (`Optional[int]`, keyword): Account index.
+* `**kwargs`: Fields of `req`.
+
+**Raises**
+* [`RequestError`](#zwylibrequesterror): If Telegram returned an error.
 
 **Example**
 
 ```python
-async def get_config():
-    return await zwylib.Requests.async_send(TLRPC.TL_help_getConfig())
+response = await Requests.async_send(
+    TLRPC.TL_messages_getHistory(),
+    flood_wait_retries=2,
+    peer=get_messages_controller().getInputPeer(peer_id),
+    limit=20,
+)
 ```
 
 ---
 
-#### `reload_admins`
+#### `send`
 
 ```python
-Requests.reload_admins(chat_id: int) -> None
+Requests.send(req: TLObject, callback: Optional[Callable], delay: Optional[int] = None, *, account: Optional[int] = None, **kwargs) -> None
 ```
 
-Reloads the list of administrators for a given chat.
-
-**Parameters**
-* `chat_id` (`int`): ID of the chat to reload administrators for.
+The callback form of [`async_send`](#async_send). `callback(response, error)` receives the response or `None` and a `TLRPC.TL_error` or `None`; an exception in it is logged.
 
 **Example**
 
 ```python
-zwylib.Requests.reload_admins(chat_id=-12345)
-# Reloads admins for the specified chat
-```
-
----
-
-#### `delete_messages`
-
-```python
-Requests.delete_messages(messages: List[int], peer_id: int, topic_id: Optional[int] = None) -> None
-```
-
-Deletes a list of messages from a peer, optionally within a specific topic.
-
-**Parameters**
-* `messages` (`List[int]`): List of message IDs to delete.
-* `peer_id` (`int`): ID of the peer (chat or user) containing the messages.
-* `topic_id` (`Optional[int]`, default `None`): ID of the topic, if applicable. If `None`, no topic is specified.
-
-**Example**
-
-```python
-zwylib.Requests.delete_messages(messages=[67890, 67891], peer_id=-12345, topic_id=100)
-# Deletes specified messages from the chat
-```
-
----
-
-#### `change_slowmode`
-
-```python
-Requests.change_slowmode(chat_id: int, seconds=0, delay=0) -> None
-```
-
-Changes the slow mode duration for a chat.
-
-**Parameters**
-* `chat_id` (`int`): ID of the chat to modify.
-* `seconds` (`int`, default `0`): Number of seconds for the slow mode delay (`0` to disable).
-* `delay` (`int`, default `0`): Delay in milliseconds before sending the request.
-
-**Example**
-
-```python
-async def mute_chat(chat_id: int):
-    await zwylib.Requests.change_slowmode(chat_id, seconds=30)
-```
-
----
-
-#### `ban`
-
-```python
-Requests.ban(chat_id: int, peer_id: int, until_date: Optional[int] = None, delay=0) -> None
-```
-
-Bans a user in a chat by setting all permissions to restricted, optionally with an expiration date.
-
-**Parameters**
-* `chat_id` (`int`): ID of the chat to ban the user in.
-* `peer_id` (`int`): ID of the user to ban.
-* `until_date` (`Optional[int]`, default `None`): Unix timestamp when the ban expires (`0` or `None` for permanent).
-* `delay` (`int`, default `0`): Delay in milliseconds before sending the request.
-
-**Example**
-
-```python
-async def ban_user(chat_id: int, peer_id: int):
-    await zwylib.Requests.ban(chat_id, peer_id, until_date=1696118400)
-```
-
----
-
-#### `unban`
-
-```python
-Requests.unban(chat_id: int, target_peer_id: int, delay=0) -> None
-```
-
-Removes a ban from a user in a chat, effectively granting them default permissions.
-
-**Parameters**
-* `chat_id` (`int`): ID of the chat to unban the user from.
-* `target_peer_id` (`int`): ID of the user to unban.
-* `delay` (`int`, default `0`): Delay in milliseconds before sending the request.
-
-**Example**
-
-```python
-async def unban_user(chat_id: int, target_peer_id: int):
-    await zwylib.Requests.unban(chat_id, target_peer_id)
+Requests.send(TLRPC.TL_help_getConfig(), lambda response, error: print(response, error))
 ```
 
 ---
@@ -169,22 +89,21 @@ async def unban_user(chat_id: int, target_peer_id: int):
 #### `get_message`
 
 ```python
-Requests.get_message(peer_id: int, message_id: int) -> Optional[TLRPC.messages_Messages]
+async Requests.get_message(peer_id: int, message_id: int, *, account: Optional[int] = None) -> Optional[TLRPC.messages_Messages]
 ```
 
-Shorthand for [`get_messages`](#get_messages) with a single message ID. Note that it still returns the full `messages_Messages` container (with a `.messages` list), not a bare message object — check `.messages` for the result.
+Loads one message. Returns the `messages_Messages` container, not the message itself: read it from `.messages`.
 
 **Parameters**
-* `peer_id` (`int`): ID of the peer (chat or user) containing the message.
-* `message_id` (`int`): ID of the message to retrieve.
+* `peer_id` (`int`): Dialog ID (negative for groups and channels).
+* `message_id` (`int`): ID of the message.
 
 **Example**
 
 ```python
-async def print_message(peer_id: int, message_id: int):
-    response = await zwylib.Requests.get_message(peer_id, message_id)
-    if response.messages:
-        print(response.messages[0].message)
+response = await Requests.get_message(-1234567890, 42)
+if response.messages.size():
+    print(response.messages.get(0).message)
 ```
 
 ---
@@ -192,87 +111,131 @@ async def print_message(peer_id: int, message_id: int):
 #### `get_messages`
 
 ```python
-Requests.get_messages(peer_id: int, messages: List[int]) -> Optional[TLRPC.messages_Messages]
+async Requests.get_messages(peer_id: int, messages: List[int], *, account: Optional[int] = None) -> Optional[TLRPC.messages_Messages]
 ```
 
-Fetches a batch of messages by ID from a peer, automatically choosing between `channels.getMessages` and `messages.getMessages` depending on whether `peer_id` is a channel.
-
-**Parameters**
-* `peer_id` (`int`): ID of the peer (chat or user) containing the messages.
-* `messages` (`List[int]`): List of message IDs to retrieve.
-
-**Example**
-
-```python
-async def fetch(peer_id: int):
-    response = await zwylib.Requests.get_messages(peer_id, [67890, 67891])
-    print(f"Got {len(response.messages)} messages")
-```
+Loads several messages by ID. Uses `channels.getMessages` for channels and supergroups and `messages.getMessages` otherwise.
 
 ---
 
 #### `search_messages`
 
 ```python
-Requests.search_messages(peer_id: int, delay=0, **kwargs) -> TLRPC.messages_Messages
+async Requests.search_messages(peer_id: int, delay: int = 0, *, account: Optional[int] = None, **kwargs) -> TLRPC.messages_Messages
 ```
 
-Searches for messages in a peer based on the specified criteria. Additional parameters (e.g., `q`, `offset_id`, `add_offset`, `max_id`, `min_id`, `min_date`, `max_date`, `limit`) should be passed as keyword arguments matching the [TL schema](https://core.telegram.org/method/messages.search).
+Searches messages in a dialog with [`messages.search`](https://core.telegram.org/method/messages.search).
 
 **Parameters**
-* `peer_id` (`int`): ID of the peer to search in.
-* `delay` (`int`, default `0`): Delay in milliseconds before sending the request.
-* `filter` (`TLRPC.TL_inputMessagesFilter`, keyword-only, default `TLRPC.TL_inputMessagesFilterEmpty`): Filter for message types.
-* `from_id` (`Optional[int]`, keyword-only): ID of the sender to filter messages by.
-* `top_msg_id` (`Optional[int]`, keyword-only): ID of the top message for topic-based search.
-* `saved_peer_id` (`Optional[int]`, keyword-only): ID of the saved messages peer.
-* `saved_reaction` (`Optional[ReactionEmoji]`, keyword-only): Reaction to filter messages by.
-* `**kwargs`: Additional parameters matching the TL schema.
+* `peer_id` (`int`): Dialog ID to search in.
+* `delay` (`int`, default `0`): Delay in milliseconds before sending.
+* `q` (`str`, keyword, default `""`): Text to search for.
+* `filter` (keyword, default `TLRPC.TL_inputMessagesFilterEmpty()`): Filter of message types.
+* `from_id` (`int`, keyword): Only messages from this sender.
+* `top_msg_id` (`int`, keyword): Only messages of this forum topic.
+* `saved_peer_id` (`int`, keyword): Saved Messages dialog to search in.
+* `saved_reaction` (keyword): A `ReactionsLayoutInBubble.VisibleReaction` to filter Saved Messages by.
+* `**kwargs`: Other fields of `messages.search` (`limit`, `offset_id`, `min_date`, ...).
 
 **Example**
 
 ```python
-async def search(peer_id: int):
-    result = await zwylib.Requests.search_messages(peer_id, q="hello", limit=50)
-    print(f"Found {len(result.messages)} messages")
+result = await Requests.search_messages(peer_id, q="hello", limit=50)
+print(result.messages.size(), "messages found")
 ```
+
+---
+
+#### `delete_messages`
+
+```python
+Requests.delete_messages(messages: List[int], peer_id: int, topic_id: Optional[int] = None, *, account: Optional[int] = None) -> None
+```
+
+Deletes messages for everyone. Not a coroutine.
+
+**Parameters**
+* `messages` (`List[int]`): IDs of the messages.
+* `peer_id` (`int`): Dialog ID.
+* `topic_id` (`Optional[int]`): Forum topic of the messages.
+
+## `zwylib.ChatAdmin`
+
+Admin actions in supergroups and channels. `chat_id` can be given with or without the minus sign.
+
+### Methods
+
+#### `ban`
+
+```python
+async ChatAdmin.ban(chat_id: int, peer_id: int, until_date: Optional[int] = None, delay: int = 0, *, account: Optional[int] = None) -> None
+```
+
+Bans `peer_id` (all rights are taken away) until the Unix time `until_date`, or forever if it is `None` or `0`.
+
+---
+
+#### `unban`
+
+```python
+async ChatAdmin.unban(chat_id: int, target_peer_id: int, delay: int = 0, *, account: Optional[int] = None) -> None
+```
+
+Removes the ban and other restrictions of `target_peer_id`.
+
+---
+
+#### `change_slowmode`
+
+```python
+async ChatAdmin.change_slowmode(chat_id: int, seconds: int = 0, delay: int = 0, *, account: Optional[int] = None) -> None
+```
+
+Sets the slow mode interval; `0` turns slow mode off. Telegram accepts only its fixed values (10, 30, 60, 300, 900, 3600 seconds).
 
 ---
 
 #### `get_chat_participant`
 
 ```python
-Requests.get_chat_participant(chat_id: int, target_peer_id: int) -> TLRPC.TL_channels_channelParticipant
+async ChatAdmin.get_chat_participant(chat_id: int, target_peer_id: int, *, account: Optional[int] = None) -> TLRPC.TL_channels_channelParticipant
 ```
 
-Fetches information about a specific participant in a chat.
+Loads the membership of `target_peer_id` in the chat (`.participant`: rights, rank, ban info).
 
-**Parameters**
-* `chat_id` (`int`): ID of the chat to fetch the participant from.
-* `target_peer_id` (`int`): ID of the participant to fetch.
+---
+
+#### `reload_admins`
+
+```python
+ChatAdmin.reload_admins(chat_id: int, *, account: Optional[int] = None) -> None
+```
+
+Reloads the app's cached list of the chat's admins. Not a coroutine.
 
 **Example**
 
 ```python
-async def print_participant(chat_id: int, target_peer_id: int):
-    participant = await zwylib.Requests.get_chat_participant(chat_id, target_peer_id)
-    print(participant.participant)
+async def mute_for_hour(chat_id: int, user_id: int):
+    try:
+        await ChatAdmin.ban(chat_id, user_id, until_date=int(time.time()) + 3600)
+    except RequestError as e:
+        print("Cannot ban:", e.text)
 ```
 
-## Helper Functions
+## `zwylib.RequestError`
 
-### `zwylib.process_updates`
+The error of a failed request, raised by `async_send` and the methods built on it.
+
+* `code` (`int`): The error code, as in `TL_error.code`.
+* `text` (`str`): The error text, e.g. `"CHAT_ADMIN_REQUIRED"`.
+* `flood_wait_seconds` (`Optional[int]`): For `FLOOD_WAIT_X` errors, the number of seconds to wait; otherwise `None`.
+* `RequestError.from_tl(error)`: Makes a `RequestError` from a `TLRPC.TL_error`, for callbacks of [`send`](#send).
+
+## `zwylib.process_updates`
 
 ```python
-zwylib.process_updates(updates: TLRPC.TL_updates) -> None
+zwylib.process_updates(updates: TLRPC.TL_updates, account: Optional[int] = None) -> None
 ```
 
-Feeds a `TL_updates` object (e.g. the result of a request) back into Telegram's own updates pipeline, so the app's local state (dialogs, messages, etc.) reflects the change immediately. If `updates` isn't a `TL_updates` instance, it's ignored. Most `Requests` methods that return updates already call this for you.
-
-**Example**
-
-```python
-async def kick_and_sync(chat_id: int, peer_id: int):
-    ...  # low-level TL_channels_editBanned call
-    zwylib.process_updates(response)
-```
+Applies a `TL_updates` response to the app's local state (dialogs, messages), so a change made by a request shows up right away. Other objects are ignored. `send` and `async_send` already do this for every response, so you need it only for requests sent another way.

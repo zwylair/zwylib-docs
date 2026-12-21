@@ -1,71 +1,123 @@
 # Auto-update
 
-ZwyLib provides plugin developers with the ability to enable auto-updating for their plugins. However, the timeout between update checks is controlled only in the ZwyLib plugin settings. To enable auto-update for your plugin, you need to:
+ZwyLib can keep your plugin up to date from a post in a public channel: it checks the post periodically and installs the plugin file attached to it when that file is a newer, correctly signed version. The check interval is set by the user in ZwyLib's settings (10 minutes by default, at least one minute).
 
-1. Make a post in any public channel containing the plugin file that ZwyLib will download;
-2. Add a task to the ZwyLib auto-updater:
+## Getting Started
+
+1. Publish the plugin file (`.plugin` or `.elyx`) as a post in a public channel.
+2. [Sign](/update-signing) every release you publish there, and declare your public key in the plugin.
+3. Register the post in the plugin:
 
 ```python
 # ... metadata and zwylib import ...
 
+ctx = zwylib.plugin_context(__id__)
+
+
 class MyPlugin(BasePlugin):
     def on_plugin_load(self):
-        update_channel_id = 123456789  # ID of the channel where the post is located
-        update_message_id = 11  # ID of the message with the plugin file
-
-        # add the task
-        zwylib.add_autoupdater_task(__id__, update_channel_id, update_message_id)
-
-        ...  # other plugin logic
+        ctx.add_autoupdater_task(1234567890, 11)  # channel ID, message ID
 ```
 
-Also, if you want to make auto-update optional, or you simply need to remove the task at some point, you can use the `remove_autoupdater_task` method:
+To release an update, edit the post and replace its file with the new version.
+
+## How Updates Are Checked
+
+For each registered plugin, ZwyLib:
+
+1. Skips the check if the plugin is disabled, if the user turned off auto-updates for it, or if the installed version is a pre-release (for example `1.2.0b1`): test builds are never replaced automatically.
+2. Loads the post. If it hasn't been edited since the last check, nothing else happens.
+3. Downloads the attached file and reads its ID and version (`__id__` and `__version__` of a `.plugin`, `id` and `version` of an Elyx `metainfo.yml`). A file of another plugin, or a version that is not newer than the installed one, is skipped. Versions are compared by [PEP 440](https://peps.python.org/pep-0440/).
+4. Checks the [signature](/update-signing). A file without a valid signature is not installed, and the user sees why.
+5. Checks the requirements of the new version (below). If one is not met, the update waits and is installed as soon as it is.
+6. Installs the update, or adds it to the list of updates to confirm if the user chose to be asked before installing.
+
+If the plugin is uninstalled, its task is removed after a few checks.
+
+## Requirements
+
+Before installing, ZwyLib reads the minimum app and ZwyLib versions from the new file:
+
+* `.plugin`: the top-level string constants `__min_version__` (app version) and `REQUIRED_ZWYLIB_VERSION`.
+* `.elyx`: `app_version` (or `min_version`) and a `zwylib (X)` line in `requires` in `metainfo.yml`, and the same constants as in a `.plugin` in the main file from `refmap.yml`.
+
+A requirement is a version (`"12.10.6"`, read as "this or newer") or a version specifier (`">=12.10.6"`). If the app or ZwyLib is too old, the user sees what is needed, and the update is installed once they update.
+
+## Changelogs
+
+ZwyLib shows what's new in an update, taken from the new file:
+
+* `.plugin`: `__changelog__` at module level, a literal dict `{version: text}` (or a plain string for all versions).
+* `.elyx`: `changelog.json` in the root of the archive, the same dict as JSON.
+
+`text` is a string or a dict of translations `{"en": ..., "ru": ..., "uk": ...}`; the user sees the one in their Telegram language, or `en`. Only the versions newer than the installed one and not newer than the new one are shown, newest first, each under a bold version header. Text is formatted like plugin descriptions: `**bold**`, `[text](url)`, links and `@username`. Long changelogs are cut at 2000 characters.
 
 ```python
-zwylib.remove_autoupdater_task(__id__)
+__version__ = "1.2.0"
+__changelog__ = {
+    "1.2.0": {
+        "en": "Added **dark mode**.\nFixed the menu in channels.",
+        "ru": "Добавлена **тёмная тема**.\nИсправлено меню в каналах.",
+    },
+    "1.1.0": "Faster loading of long chats.",
+}
 ```
 
-If a plugin is identified as beta (its `version` string contains `"b"`), its auto-update task is skipped during checks.
+## What the User Sees
+
+* A banner in the chat list after ZwyLib has installed updates, has updates waiting for confirmation, or could not install some. It opens a sheet with the changelogs and, for waiting updates, an install button. The banner can be turned off in ZwyLib's settings.
+* An "Ask before installing" mode in ZwyLib's settings, and a switch per plugin to turn its auto-updates off.
+* Reasons for updates that were not installed: the app or ZwyLib is too old, the installation failed (it is retried later), or the file is not signed by the plugin's key.
 
 ## `zwylib.add_autoupdater_task`
 
 ```python
-zwylib.add_autoupdater_task(channel_id: int, message_id: int)
-zwylib.add_autoupdater_task(plugin_id: str, channel_id: int, message_id: int)
+zwylib.add_autoupdater_task(channel_id: int, message_id: int, *, plugin_id: Optional[str] = None) -> None
 ```
 
-Registers an auto-update task. `plugin_id` can be omitted entirely — ZwyLib will infer it from the call stack of the caller's plugin file, so calling it from inside your own plugin usually only requires `channel_id` and `message_id`.
+Registers the post with your plugin's file. [`PluginContext.add_autoupdater_task`](/plugin-context#add_autoupdater_task) does the same with `plugin_id` set. The task is removed when the plugin is unloaded, so register it in `on_plugin_load`.
 
 **Parameters**
-* `plugin_id` (`str`, optional): ID of the plugin the task belongs to. Inferred automatically if omitted.
-* `channel_id` (`int`): ID of the channel where the post with the plugin file is located.
-* `message_id` (`int`): ID of the message containing the plugin file.
+* `channel_id` (`int`): ID of the public channel, positive, as shown in the app (for `t.me/c/1234567890/11`, `1234567890`).
+* `message_id` (`int`): ID of the post.
+* `plugin_id` (`Optional[str]`, keyword): ID of the plugin. Found from the call stack if omitted.
 
-**Example**
-
-```python
-# both are equivalent when called from your own plugin's code
-zwylib.add_autoupdater_task(__id__, 123456789, 11)
-zwylib.add_autoupdater_task(123456789, 11)
-```
-
----
+Both IDs must be non-zero integers; otherwise the task is not added and an error is logged. The keyword form requires ZwyLib **3.1.1** or newer; the old `add_autoupdater_task(plugin_id, channel_id, message_id)` is listed in [Migrating to 3.x](/migration).
 
 ## `zwylib.remove_autoupdater_task`
 
 ```python
-zwylib.remove_autoupdater_task(plugin_id: Optional[str] = None)
+zwylib.remove_autoupdater_task(plugin_id: Optional[str] = None) -> None
 ```
 
-Removes a previously registered auto-update task.
+Stops auto-updates of the plugin. `plugin_id` is found from the call stack if omitted.
 
-**Parameters**
-* `plugin_id` (`Optional[str]`, default `None`): ID of the plugin whose task should be removed. If omitted, ZwyLib infers it from the call stack of the caller's plugin file.
+## `zwylib.autoupdate_config`
 
-**Example**
+The user's per-plugin auto-update switches.
+
+#### `is_autoupdate_on`
 
 ```python
-zwylib.remove_autoupdater_task(__id__)
-# or, equivalently, from inside your own plugin:
-zwylib.remove_autoupdater_task()
+autoupdate_config.is_autoupdate_on(plugin_id: str) -> bool
 ```
+
+`True` unless the user turned off auto-updates of the plugin.
+
+---
+
+#### `enable_autoupdate`
+
+```python
+autoupdate_config.enable_autoupdate(plugin_id: str, enabled: bool) -> None
+```
+
+Turns auto-updates of the plugin on or off.
+
+## `zwylib.toggle_plugin_autoupdates`
+
+```python
+zwylib.toggle_plugin_autoupdates(pid: str) -> None
+```
+
+Flips the auto-update switch of the plugin and rebuilds the settings screen of the calling plugin. Useful as the `on_click` of an item in your settings.

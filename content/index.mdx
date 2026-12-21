@@ -1,35 +1,101 @@
 # Introduction
 
-**ZwyLib** is a compact plugin-library that originally started as part of various plugins from the [developer's channel](https://t.me/zwyPlugins), and is now available to anyone who might find it useful.
+**ZwyLib** is a plugin library for exteraGram that started as shared code of the plugins from the [developer's channel](https://t.me/zwyPlugins) and is now available to anyone who finds it useful.
 
-## Getting Started
+## Installation
 
-Any plugin that wants to use ZwyLib's tools must first import it (after installing it via [this post](https://t.me/zwyPlugins/48)):
+ZwyLib is an Elyx plugin: install the `.elyx` file from [this post](https://t.me/zwyPlugins/141). It needs exteraGram **12.10.6** or newer. Once installed, ZwyLib keeps itself up to date.
+
+The old single-file build (`zwylib.plugin`, 2.x) is outdated: install the `.elyx` build from the post instead.
+
+## Using ZwyLib in a Plugin
+
+Import `zwylib` and check its version right after your plugin's metadata. If ZwyLib is missing or too old, the plugin below does not crash: it shows a bulletin with an install button and turns itself off.
 
 ```python
-# __id__, __name__, ...
+from base_plugin import BasePlugin
+from client_utils import run_on_queue, get_last_fragment
+from ui.bulletin import BulletinHelper
+
+from java import jclass
+
+__id__ = "my_plugin"
+__name__ = "MyPlugin"
+__description__ = "Does things.\n\n> Requires **[ZwyLib](https://t.me/zwyPlugins/141)** v3.2.1 or greater!"
+__version__ = "1.0.0"
+__author__ = "@me"
+__min_version__ = "12.10.6"
+
+REQUIRED_ZWYLIB_VERSION = "3.2.1"
+
 
 try:
-    import zwylib  # import the library
-except (ImportError, ModuleNotFoundError):
-    # zwylib not found — its tools cannot be used. raise an error
-    raise Exception("Cannot run without ZwyLib. Please install it.")
+    import zwylib
+
+    if not hasattr(zwylib, "check_zwylib_version") or not zwylib.check_zwylib_version(REQUIRED_ZWYLIB_VERSION):
+        raise Exception("!!!")
+
+    from zwylib import Hooks, Reflection
+except Exception as _e:
+    class RecursiveMock:
+        def __call__(self, *args, **kwargs): return self
+        def __getattr__(self, _): return self
+        def __getitem__(self, _): return self
+        def __iter__(self): return iter([])
+        def __str__(self): return ""
+        def __repr__(self): return ""
+        def __bool__(self): return False
+        def __mro_entries__(self, bases): return ()
+
+    zwylib = RecursiveMock()
+    Hooks = RecursiveMock()
+    Reflection = RecursiveMock()
+
+    err_text = f"{__name__}: " + (
+        f"requires ZwyLib {REQUIRED_ZWYLIB_VERSION} or newer!" if "!!!" in str(_e)
+        else "ZwyLib is not installed!"
+    )
+
+    def force_stop():
+        BulletinHelper.show_with_button(
+            err_text, jclass("org.telegram.messenger.R").raw.error, "Install",
+            on_click=lambda: get_last_fragment().presentFragment(
+                jclass("org.telegram.ui.ChatActivity").of(-2521243181, 141)
+            )
+        )
+
+        plugin = jclass("com.exteragram.messenger.plugins.PluginsController").getInstance().plugins.get(__id__)
+        plugin.setError(jclass("java.lang.Exception")(err_text))
+        plugin.setEnabled(False)
+
+    run_on_queue(force_stop, delay=50)
+
 
 class MyPlugin(BasePlugin):
     ...  # your plugin logic
 ```
 
+* `hasattr(zwylib, "check_zwylib_version")` keeps ZwyLib versions older than 3.1.1 (which don't have this function) on the "too old" branch.
+* Import from `zwylib` only the names your plugin uses, and assign a `RecursiveMock()` to each of them in the `except` branch, so the module still loads when ZwyLib is missing.
+* Set `REQUIRED_ZWYLIB_VERSION` to the newest version among the features you use. Pages mark features added in 3.x with the version they need.
+
+After that, the simplest entry point is [`zwylib.plugin_context(__id__)`](/plugin-context).
+
 ## What's Inside
 
-* [Command System](/commands) — register chat commands, subcommands, and error handlers.
-* [Requests](/requests) — coroutine-based wrappers around Telegram's API.
+* [Plugin Context](/plugin-context) — one object bound to your plugin with access to most of the features below.
+* [Hooks](/hooks) — hooking Java methods, finding methods by reflection, decorator hooks.
+* [Mirrors](/mirrors) — reading and writing private Java fields and calling private methods as plain attributes.
+* [Command System](/commands) — chat commands with typed arguments, subcommands and error handlers.
+* [Requests](/requests) — coroutine-based wrappers around Telegram API requests and chat administration.
+* [Settings](/settings) — persistent settings bound to settings-screen components, expandable switches.
+* [UI](/ui) — popup menus, alert, input and selector dialogs, progress bottom sheets, chat pickers.
+* [Async](/async) — a shared background event loop for coroutines.
+* [Cache Files](/cachefiles) — binary and JSON files in your plugin's storage.
+* [Localization](/localization) — multi-language string tables with pluralization.
 * [Logging and Notifications](/logging-and-notifications) — prefixed loggers and bulletins.
-* [Settings](/settings) — persistent, per-plugin settings bound directly to settings-screen components.
-* [Async](/async) — a shared background event loop for running coroutines from plugin code.
-* [Hooks](/hooks) — Xposed method hooking and reflection helpers.
-* [UI](/ui) — popup menus, alert dialogs, input/selector dialogs, progress bottom sheets, and chat/dialog pickers.
-* [Plugin Management](/plugins) — look up, install, reload, and inspect other plugins.
-* [Localization](/localization) — build multi-language string tables with pluralization support.
-* [Auto-update](/autoupdater) — let ZwyLib keep your plugin up to date automatically.
-* [Cache Files](/cachefiles) — simple binary/JSON file-backed storage.
-* [Utilities](/utilities) — assorted small helpers.
+* [Plugin Management](/plugins) — looking up, installing and reloading plugins.
+* [Auto-update](/autoupdater) — let ZwyLib keep your plugin up to date.
+* [Update Signing](/update-signing) — sign your releases so ZwyLib accepts them as updates.
+* [Utilities](/utilities) — version checks and small helpers.
+* [Migrating to 3.x](/migration) — old names and what replaces them.

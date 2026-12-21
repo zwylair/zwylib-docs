@@ -1,143 +1,86 @@
 # Logging and Notifications
 
-To simplify and standardize logging and notification behavior, ZwyLib provides helper utilities: `build_log` and `build_bulletin_helper`.
+ZwyLib has two small helpers for plugin output: `build_log` creates a logger that writes to logcat, and `build_bulletin_helper` shows bulletins with your plugin's name in front.
 
 ## `zwylib.build_log`
 
 ```python
-zwylib.build_log(
-    plugin_name: str,
-    level = logging.NOTSET
-) -> logging.Logger
+zwylib.build_log(plugin_name: str, level: int = logging.NOTSET) -> logging.Logger
 ```
 
-Creates a `logging.Logger` instance with the given prefix and logging level. Automatically includes the plugin prefix and the caller function name in every log message.
+Creates a standard `logging.Logger` named `plugin_name` that writes to logcat. Every line has the level, the logger name and the calling function: `[ERROR] [MyPlugin] [on_plugin_load] ...`.
+
+Arguments of a log call are joined with spaces instead of `%`-formatting, and Java objects are written as JSON (long values are cut at 4000 characters). With `exc_info=True`, the traceback is added on the following lines.
 
 **Arguments**
-
-- `plugin_name` (`str`): Plugin name, used as prefix in logs.
-- `level` (`int`, optional): Logging level (e.g., `DEBUG`, `INFO`). If left as `logging.NOTSET` (default), the logger's level is left untouched instead of being forced.
-
-**Returns**
-
-- `logging.Logger`: Logger instance for structured logging.
+* `plugin_name` (`str`): Name of the logger, shown in every line.
+* `level` (`int`, default `logging.NOTSET`): The lowest level to write. With `NOTSET`, the level of the root logger applies.
 
 **Example**
 
 ```python
-logger = zwylib.build_log("MyPluginLogger")
+import logging
 
-# ...
+log = zwylib.build_log("MyPlugin", logging.DEBUG)
+
 
 class MyPlugin(BasePlugin):
-    def on_plugin_unload(self):
-        logger.error("Execution failed", "code 42")
-        # [ERROR] [MyPluginLogger] [on_plugin_unload] Execution failed code 42
+    def on_plugin_load(self):
+        log.info("Loaded, chats:", 3)
+        # [INFO] [MyPlugin] [on_plugin_load] Loaded, chats: 3
+        try:
+            1 / 0
+        except ZeroDivisionError:
+            log.error("Failed to count:", exc_info=True)
 ```
 
 ## `zwylib.build_bulletin_helper`
 
 ```python
-zwylib.build_bulletin_helper(
-    prefix: Optional[str] = None
-) -> InnerBulletinHelper
+zwylib.build_bulletin_helper(prefix: Optional[str] = None) -> BulletinHelper
 ```
 
-Factory function that creates an instance of `InnerBulletinHelper`, automatically prefixing all messages with the provided plugin name if specified.
-
-**Arguments**
-
-- `prefix` (`Optional[str]`, default `None`): Prefix to be prepended to all bulletin messages (usually the plugin name). If `None` or empty, no prefix is added.
-
-**Returns**
-
-- `InnerBulletinHelper`: Instance with prefixed notification methods.
+Creates a bulletin helper that puts `"<prefix>: "` in front of every message (nothing if `prefix` is empty). It extends the SDK's [`ui.bulletin.BulletinHelper`](https://plugins.exteragram.app/docs/bulletin-helper), so its other methods are available too.
 
 **Example**
 
 ```python
-bulletins = zwylib.build_bulletin_helper("MyPlugin")
-bulletins.show_info("Something happened")
-# Displays: MyPlugin: Something happened
+bulletin = zwylib.build_bulletin_helper("MyPlugin")
+bulletin.show_success("Settings saved")
+# Shows: MyPlugin: Settings saved
 ```
-
-## `zwylib.InnerBulletinHelper`
-
-```python
-class InnerBulletinHelper(ui.bulletin.BulletinHelper)
-```
-
-Class extending [`ui.bulletin.BulletinHelper`](https://plugins.exteragram.app/docs/bulletin-helper) to provide prefixed notification methods for displaying bulletins with info, error, or success styles, including options for copy-to-clipboard and post-redirect functionality.
-
-**Constructor Arguments**
-
-- `prefix` (`str`): Prefix prepended to all bulletin messages (usually the plugin name). If empty or not provided, no prefix is added.
 
 ### Methods
 
-#### `show_info`
+#### `show_info`, `show_error`, `show_success`
 
 ```python
 show_info(message: str, fragment: Optional[Any] = None) -> None
-```
-
-Displays an info-style bulletin with the prefixed message.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
-
-**Example**
-
-```python
-bulletins = zwylib.build_bulletin_helper("MyPlugin")
-bulletins.show_info("Operation completed")
-# Displays: MyPlugin: Operation completed
-```
-
----
-
-#### `show_error`
-
-```python
 show_error(message: str, fragment: Optional[Any] = None) -> None
-```
-
-Displays an error-style bulletin with the prefixed message.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
-
-**Example**
-
-```python
-bulletins.show_error("Failed to load data")
-# Displays: MyPlugin: Failed to load data
-```
-
----
-
-#### `show_success`
-
-```python
 show_success(message: str, fragment: Optional[Any] = None) -> None
 ```
 
-Displays a success-style bulletin with the prefixed message.
+Show a bulletin with the info, error or success icon. `fragment` is the screen to show it on; the current one by default.
 
-**Arguments**
+---
 
-- `message` (`str`): The message to display.
-- `fragment` (`Optional[Any]`, default `None`): Optional fragment context for the bulletin.
+#### `show_info_with_copy`, `show_error_with_copy`, `show_success_with_copy`
+
+```python
+show_info_with_copy(message: str, copy_text: str) -> None
+show_error_with_copy(message: str, copy_text: str) -> None
+show_success_with_copy(message: str, copy_text: str) -> None
+```
+
+Show a bulletin with a button that copies `copy_text` to the clipboard.
 
 **Example**
 
 ```python
-bulletins.show_success("Data saved successfully")
-# Displays: MyPlugin: Data saved successfully
+try:
+    do_something()
+except Exception as e:
+    bulletin.show_error_with_copy("Something went wrong", zwylib.format_exc_from(e))
 ```
 
 ---
@@ -148,125 +91,11 @@ bulletins.show_success("Data saved successfully")
 show_with_copy(message: str, text_to_copy: str, icon_res_id: int) -> None
 ```
 
-Displays a bulletin with a copy button that copies the provided text to the clipboard.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `text_to_copy` (`str`): Text to be copied to the clipboard when the button is clicked.
-- `icon_res_id` (`int`): Resource ID for the bulletin icon.
-
-**Example**
-
-```python
-bulletins.show_with_copy("Copy this text", "example text", R.raw.info)
-# Displays: MyPlugin: Copy this text (with a copy button)
-```
+The same with any icon, given as a resource ID (`R.raw.*`).
 
 ---
 
-#### `show_info_with_copy`
-
-```python
-show_info_with_copy(message: str, copy_text: str) -> None
-```
-
-Displays an info-style bulletin with a copy button.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `copy_text` (`str`): Text to be copied to the clipboard.
-
-**Example**
-
-```python
-bulletins.show_info_with_copy("Info message", "info text")
-# Displays: MyPlugin: Info message (with a copy button)
-```
-
----
-
-#### `show_error_with_copy`
-
-```python
-show_error_with_copy(message: str, copy_text: str) -> None
-```
-
-Displays an error-style bulletin with a copy button.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `copy_text` (`str`): Text to be copied to the clipboard.
-
-**Example**
-
-```python
-bulletins.show_error_with_copy("Error occurred", "error details")
-# Displays: MyPlugin: Error occurred (with a copy button)
-```
-
----
-
-#### `show_success_with_copy`
-
-```python
-show_success_with_copy(message: str, copy_text: str) -> None
-```
-
-Displays a success-style bulletin with a copy button.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `copy_text` (`str`): Text to be copied to the clipboard.
-
-**Example**
-
-```python
-bulletins.show_success_with_copy("Success!", "success details")
-# Displays: MyPlugin: Success! (with a copy button)
-```
-
----
-
-#### `show_with_post_redirect`
-
-```python
-show_with_post_redirect(
-    message: str,
-    button_text: str,
-    peer_id: int,
-    message_id: int,
-    topic_id=0,
-    peer_username: Optional[str] = None,
-    icon_res_id: int = 0
-) -> None
-```
-
-Displays a bulletin with a button that redirects to a specific post in a chat. If the app doesn't yet have local access to `peer_id` (e.g. a channel the account hasn't interacted with), pass `peer_username` so ZwyLib can resolve it before opening the post — see [`safe_open_message`](/utilities#safe_open_message).
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
-- `topic_id` (`int`, default `0`): ID of the topic containing the message, if applicable.
-- `peer_username` (`Optional[str]`, default `None`): Username used to resolve the chat if it's not locally accessible yet.
-- `icon_res_id` (`int`, default `0`): Resource ID for the bulletin icon.
-
-**Example**
-
-```python
-bulletins.show_with_post_redirect("View post", "Go to post", -12345, 67890)
-# Displays: MyPlugin: View post (with a redirect button)
-```
-
----
-
-#### `show_info_with_post_redirect`
+#### `show_info_with_post_redirect`, `show_error_with_post_redirect`, `show_success_with_post_redirect`
 
 ```python
 show_info_with_post_redirect(
@@ -274,91 +103,25 @@ show_info_with_post_redirect(
     button_text: str,
     peer_id: int,
     message_id: int,
-    topic_id=0,
+    topic_id: int = 0,
     peer_username: Optional[str] = None
 ) -> None
 ```
 
-Displays an info-style bulletin with a post-redirect button.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
-- `topic_id` (`int`, default `0`): ID of the topic containing the message, if applicable.
-- `peer_username` (`Optional[str]`, default `None`): Username used to resolve the chat if it's not locally accessible yet.
+Show a bulletin with a button that opens message `message_id` in the chat `peer_id` (a dialog ID). If the app may not know the chat yet, pass its `peer_username` so it can be resolved first (see [`safe_open_message`](/utilities#zwylibsafe_open_message)). The error and success variants take the same arguments.
 
 **Example**
 
 ```python
-bulletins.show_info_with_post_redirect("Info message", "View", -12345, 67890)
-# Displays: MyPlugin: Info message (with a redirect button)
+bulletin.show_info_with_post_redirect("New version is out", "Open", -2521243181, 141, peer_username="zwyPlugins")
 ```
 
 ---
 
-#### `show_error_with_post_redirect`
+#### `show_with_post_redirect`
 
 ```python
-show_error_with_post_redirect(
-    message: str,
-    button_text: str,
-    peer_id: int,
-    message_id: int,
-    topic_id=0,
-    peer_username: Optional[str] = None
-) -> None
+show_with_post_redirect(message: str, button_text: str, peer_id: int, message_id: int, topic_id: int = 0, peer_username: Optional[str] = None, icon_res_id: int = 0) -> None
 ```
 
-Displays an error-style bulletin with a post-redirect button.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
-- `topic_id` (`int`, default `0`): ID of the topic containing the message, if applicable.
-- `peer_username` (`Optional[str]`, default `None`): Username used to resolve the chat if it's not locally accessible yet.
-
-**Example**
-
-```python
-bulletins.show_error_with_post_redirect("Error occurred", "View details", -12345, 67890)
-# Displays: MyPlugin: Error occurred (with a redirect button)
-```
-
----
-
-#### `show_success_with_post_redirect`
-
-```python
-show_success_with_post_redirect(
-    message: str,
-    button_text: str,
-    peer_id: int,
-    message_id: int,
-    topic_id=0,
-    peer_username: Optional[str] = None
-) -> None
-```
-
-Displays a success-style bulletin with a post-redirect button.
-
-**Arguments**
-
-- `message` (`str`): The message to display.
-- `button_text` (`str`): Text for the redirect button.
-- `peer_id` (`int`): ID of the chat to redirect to.
-- `message_id` (`int`): ID of the message to redirect to.
-- `topic_id` (`int`, default `0`): ID of the topic containing the message, if applicable.
-- `peer_username` (`Optional[str]`, default `None`): Username used to resolve the chat if it's not locally accessible yet.
-
-**Example**
-
-```python
-bulletins.show_success_with_post_redirect("Success!", "View post", -12345, 67890)
-# Displays: MyPlugin: Success! (with a redirect button)
-```
+The same with any icon.

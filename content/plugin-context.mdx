@@ -1,0 +1,428 @@
+# Plugin Context
+
+`zwylib.plugin_context(__id__)` returns a `PluginContext`: one object bound to your plugin that gives access to most of ZwyLib — background tasks, hooks, commands, cache files, settings, dialog pickers, auto-updates and language change listeners. Every call made through it is owned by your plugin explicitly, so ZwyLib never has to guess the owner from the call stack, and everything it registers is cleaned up when your plugin is unloaded.
+
+Requires ZwyLib **3.2.1** or newer.
+
+## Getting Started
+
+Create the context once, at module level, and use it everywhere in the plugin:
+
+```python
+# ... metadata and zwylib import ...
+
+from typing import Any
+
+ctx = zwylib.plugin_context(__id__)
+greeting = ctx.setting("greeting", "Hello!")
+
+
+@ctx.after(("org.telegram.ui.ChatActivity", "onFragmentCreate"))
+def on_chat_opened(call):
+    print("Opened chat", call.this.getDialogId())
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        ctx.install_hooks()
+        ctx.add_autoupdater_task(123456789, 11)
+
+        dispatcher = ctx.dispatcher()
+
+        @dispatcher.register_command("hello")
+        def hello(params: Any, account: int) -> HookResult:
+            params.message = greeting.get()
+            return HookResult(strategy=HookStrategy.MODIFY, params=params)
+
+    def create_settings(self):
+        return [greeting.as_input(text="Greeting text")]
+```
+
+## `zwylib.plugin_context`
+
+```python
+zwylib.plugin_context(plugin_id: str) -> PluginContext
+```
+
+Returns the context of the plugin with the given ID. The same object is returned for the same ID on every call, so it is safe to call it in several modules of one plugin.
+
+**Parameters**
+* `plugin_id` (`str`): ID of your plugin, usually `__id__`.
+
+**Raises**
+* `ValueError`: If `plugin_id` is empty or not a string.
+
+---
+
+## `zwylib.PluginContext`
+
+### Properties
+
+#### `plugin_id: str`
+
+ID of the plugin the context belongs to.
+
+### Background Tasks
+
+#### `submit`
+
+```python
+PluginContext.submit(coro: Coroutine) -> concurrent.futures.Future
+```
+
+Runs `coro` on ZwyLib's background event loop (see [Async](/async)) as a task of your plugin. The returned `Future` holds the coroutine's result, or the exception it raised (the exception is also written to the log). Unfinished tasks are cancelled when the plugin is unloaded.
+
+**Example**
+
+```python
+async def load_message(peer_id: int):
+    return await Requests.get_message(peer_id, 1)
+
+future = ctx.submit(load_message(-1234567890))
+```
+
+---
+
+#### `cancel_tasks`
+
+```python
+PluginContext.cancel_tasks() -> None
+```
+
+Cancels every task of your plugin that is still running.
+
+### Hooks
+
+These methods work like the ones of [`zwylib.Hooks`](/hooks) with the owner set to your plugin. Hooks are installed through the client's `BasePlugin.hook_method`, so they are removed automatically when the plugin is unloaded, and they return `None` while the plugin is not active (for example, in Plugins Safe Mode).
+
+#### `hook_before`, `hook_after`, `hook_replace`
+
+```python
+PluginContext.hook_before(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+PluginContext.hook_after(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+PluginContext.hook_replace(member: Member, callback: (MethodHookParam) -> Any, **kwargs) -> Optional[XC_MethodHook.Unhook]
+```
+
+Hooks `member` (a Java `Method` or `Constructor`) to run `callback` before the original method, after it, or instead of it. For `hook_replace`, the value returned by `callback` becomes the method's result. An exception raised in `callback` is logged and does not reach the hooked method; a coroutine returned by `callback` is run with [`submit`](#submit).
+
+**Parameters**
+* `member` (`Member`): The method or constructor to hook, for example one found with [`Reflection`](/hooks).
+* `callback`: The function to run. It receives the Xposed `MethodHookParam`.
+* `priority` (`Optional[int]`, keyword): Hook priority.
+* `before_filters` / `after_filters` (`Optional[List[Any]]`, keyword): Filters that limit when the callback runs, as in `BasePlugin.hook_method`.
+* `raise_errors` (`bool`, keyword, default `False`): Raise an error instead of returning `None` when the hook cannot be installed: `TypeError` for a wrong `member` or `callback`, [`HookOwnerNotFoundError`](/hooks) if the plugin instance is not found, [`HookNotActiveError`](/hooks) if the plugin is not active.
+
+**Example**
+
+```python
+from zwylib import Reflection
+from org.telegram.ui import ChatActivity
+
+method = Reflection.find_method_by_args_count(ChatActivity.getClass(), "onFragmentCreate")
+unhook = ctx.hook_after(method, lambda param: print("Opened chat", param.thisObject.getDialogId()))
+```
+
+---
+
+#### `hook`
+
+```python
+PluginContext.hook(
+    member: Member,
+    xposed_hook: Optional[Any] = None,
+    priority: Optional[int] = None,
+    *,
+    before: Optional[Callable] = None,
+    after: Optional[Callable] = None,
+    before_filters: Optional[List[Any]] = None,
+    after_filters: Optional[List[Any]] = None,
+    raise_errors: bool = False
+) -> Optional[XC_MethodHook.Unhook]
+```
+
+The low-level form: accepts a ready hook object (`MethodHook`, `MethodReplacement`) or raw `before`/`after` callables. Unlike the methods above, it does not catch exceptions of the callables.
+
+**Raises**
+* `TypeError`: If none of `xposed_hook`, `before` or `after` is given.
+
+---
+
+#### `unhook`
+
+```python
+PluginContext.unhook(unhook: XC_MethodHook.Unhook) -> None
+```
+
+Removes a hook returned by one of the methods above.
+
+### Decorator Hooks
+
+Decorator hooks are declared at module level and installed in one call. Declaring the same callback again (when the plugin module is executed again) replaces the old hook instead of adding a second one.
+
+#### `before`, `after`, `replace`
+
+```python
+@PluginContext.before(target, when: Optional[() -> bool] = None)
+@PluginContext.after(target, when: Optional[() -> bool] = None)
+@PluginContext.replace(target, when: Optional[() -> bool] = None)
+```
+
+Register the decorated function as a hook of `target`. The function receives a [`HookCall`](#hookcall). For `replace`, its return value becomes the method's result.
+
+**Parameters**
+* `target`: What to hook. One of:
+  * a Java `Method` or `Constructor`;
+  * a [mirror](/mirrors) `method`;
+  * a tuple `(class, method_name)` or `(class, method_name, args_count)`, where `class` is a Java class, a full class name or a [`Mirror`](/mirrors) subclass. Without `args_count`, the method with the most arguments is taken. The method is searched in superclasses too.
+* `when` (`Optional[() -> bool]`, default `None`): Checked before each call; if it returns `False`, the callback is skipped (for `replace`, the original method runs instead). A [`scope`](#scope) fits here.
+
+**Example**
+
+```python
+@ctx.replace(("org.telegram.messenger.MessagesController", "isPremiumUser", 1))
+def premium_for_everyone(call):
+    return True
+```
+
+---
+
+#### `on_init`
+
+```python
+@PluginContext.on_init(target, when: Optional[() -> bool] = None)
+```
+
+Runs the decorated function after any constructor of `target` (a Java class, a full class name or a `Mirror` subclass). `call.this` is the new object.
+
+---
+
+#### `scope`
+
+```python
+PluginContext.scope(target) -> Scope
+```
+
+Returns a `Scope` that tracks whether `target` (same forms as for [`before`](#before-after-replace)) is running on the current thread. The scope is callable: `scope()` is `True` while the method runs, and `scope.depth` is the number of nested calls. Pass it as `when` to react to a method only when it is called from inside another one. The same object is returned for the same target.
+
+**Example**
+
+```python
+from org.telegram.messenger import AndroidUtilities
+
+in_short_form = ctx.scope((AndroidUtilities, "formatFileSize", 1))
+
+
+@ctx.after((AndroidUtilities, "formatFileSize", 3), when=in_short_form)
+def on_format(call):
+    print("Formatted through formatFileSize(size):", call.result)
+```
+
+---
+
+#### `install_hooks`
+
+```python
+PluginContext.install_hooks() -> int
+```
+
+Installs every registered decorator hook and scope and returns the number of installed hooks. Call it in `on_plugin_load`: the hooks need the plugin instance. A hook declared after this call is installed right away. A hook whose target is not found is skipped with a warning in the log.
+
+---
+
+#### `uninstall_hooks`
+
+```python
+PluginContext.uninstall_hooks() -> None
+```
+
+Removes all decorator hooks and scopes. Not needed on unload: the client removes the plugin's hooks itself.
+
+---
+
+#### `HookCall`
+
+The object passed to decorator hook callbacks.
+
+* `this`: The object the method was called on (`None` for static methods). If the target came from a `Mirror`, it is wrapped in that mirror.
+* `args`: The method arguments (the Java array, can be changed in `before`).
+* `arg(index, cls=None)`: The argument at `index`; with `cls`, `None` unless the argument is an instance of `cls`.
+* `result`: The method's result; set it in `before` to skip the original method, or in `after` to change what it returns.
+* `throwable`: The exception thrown by the method; can be set too.
+* `member`: The hooked `Method` or `Constructor`.
+* `raw`: The underlying Xposed `MethodHookParam`.
+
+### Commands
+
+#### `dispatcher`
+
+```python
+PluginContext.dispatcher(prefix: str = "default", commands_priority: int = -1) -> Dispatcher
+```
+
+Returns your plugin's command [`Dispatcher`](/commands), creating it on first call. `"default"` means ZwyLib's default prefix (`zwylib.DEFAULT_COMMAND_PREFIX`, `"."`). A prefix saved earlier with [`Dispatcher.set_prefix`](/commands#set_prefix) takes precedence over `prefix`. The dispatcher is removed when the plugin is unloaded.
+
+### Cache
+
+#### `cache`
+
+```python
+PluginContext.cache(filename: str, default: Any, read_on_init: bool = True, compress: bool = False) -> JsonCacheFile
+```
+
+Creates a [`JsonCacheFile`](/cachefiles) stored in your plugin's cache folder. Each call creates a new object, so keep the one you got.
+
+**Example**
+
+```python
+history = ctx.cache("history.json", [])
+history.content.append("2026-12-21")
+history.write()
+```
+
+### Settings
+
+#### `setting`
+
+```python
+PluginContext.setting(key: str, default: Any, icon: Optional[str] = None) -> SettingEntry
+```
+
+Creates a [`SettingEntry`](/settings) of your plugin.
+
+---
+
+#### `get_setting`, `set_setting`
+
+```python
+PluginContext.get_setting(item: str | SettingEntry, default: Any = None) -> Any
+PluginContext.set_setting(item: str | SettingEntry, value: Any, reload_settings: bool = True) -> None
+```
+
+Read and write a setting by key or by `SettingEntry` (then its own default is used). `set_setting` reloads the settings screen unless `reload_settings` is `False`.
+
+---
+
+#### `remove_setting`
+
+```python
+PluginContext.remove_setting(key: str) -> None
+```
+
+Deletes the stored value, so the setting returns to its default.
+
+---
+
+#### `reload_settings`
+
+```python
+PluginContext.reload_settings() -> None
+```
+
+Rebuilds your plugin's settings screen.
+
+---
+
+#### `expandable_switch`
+
+```python
+PluginContext.expandable_switch(text: str, options: List[ExpandableOption]) -> list
+```
+
+Builds an [expandable switch](/settings): a main switch that toggles a group of options and expands to show them. Returns a list of settings items to put into `create_settings`.
+
+**Example**
+
+```python
+show_photos = ctx.setting("show_photos", True)
+show_videos = ctx.setting("show_videos", True)
+
+class MyPlugin(BasePlugin):
+    def create_settings(self):
+        return [
+            *ctx.expandable_switch("Media", [
+                ExpandableOption("Photos", show_photos),
+                ExpandableOption("Videos", show_videos),
+            ]),
+        ]
+```
+
+### Dialog Pickers
+
+Both pickers open a screen for the user and must be awaited inside a coroutine (for example, one run with [`submit`](#submit)). If the user closes the screen without choosing, they raise an `Exception`.
+
+#### `pick_dialogs`
+
+```python
+async PluginContext.pick_dialogs(pre_picked: Optional[List[int]] = None, chats_only: bool = False) -> PickedDialogs
+```
+
+Lets the user choose several users and chats. Returns `PickedDialogs` with two lists of IDs: `users` and `chats` (chat IDs are positive).
+
+**Parameters**
+* `pre_picked` (`Optional[List[int]]`): Chat IDs to show as already selected.
+* `chats_only` (`bool`, default `False`): Hide users from the list.
+
+---
+
+#### `pick_chat`
+
+```python
+async PluginContext.pick_chat(groups: bool = True, channels: bool = True, topics: bool = False) -> TopicKey
+```
+
+Lets the user choose one group or channel. Returns a `TopicKey` with `dialog_id` (the chat ID, positive) and `topic_id` (`0` unless a topic was chosen).
+
+**Parameters**
+* `groups` (`bool`, default `True`): Show groups.
+* `channels` (`bool`, default `True`): Show channels.
+* `topics` (`bool`, default `False`): Let the user choose a forum topic.
+
+**Example**
+
+```python
+async def choose_target():
+    picked = await ctx.pick_chat(channels=False)
+    print("Chat:", picked.dialog_id, "topic:", picked.topic_id)
+
+ctx.submit(choose_target())
+```
+
+### Auto-update
+
+#### `add_autoupdater_task`
+
+```python
+PluginContext.add_autoupdater_task(channel_id: int, message_id: int) -> None
+```
+
+Lets ZwyLib update your plugin from the post `message_id` in the channel `channel_id`. Both IDs must be non-zero integers, otherwise the task is not added and an error is logged. The task is removed when the plugin is unloaded. See [Auto-update](/autoupdater) for what the post and the file must contain.
+
+---
+
+#### `remove_autoupdater_task`
+
+```python
+PluginContext.remove_autoupdater_task() -> None
+```
+
+Stops auto-updates of your plugin.
+
+### Language Changes
+
+#### `add_locale_listener`, `remove_locale_listener`
+
+```python
+PluginContext.add_locale_listener(listener: () -> None) -> None
+PluginContext.remove_locale_listener(listener: () -> None) -> None
+```
+
+Adds or removes a function called with no arguments after the user changes the app language. A plugin can have several listeners; adding the same one twice has no effect. Listeners are removed when the plugin is unloaded. Strings from [`L`](/localization) already follow the new language; use a listener to rebuild what was created with the old one.
+
+**Example**
+
+```python
+def on_language_changed():
+    ctx.reload_settings()
+
+ctx.add_locale_listener(on_language_changed)
+```

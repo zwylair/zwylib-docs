@@ -1,160 +1,227 @@
 # Cache Files
 
+`zwylib.CacheFile` and `zwylib.JsonCacheFile` keep plugin data in files: raw bytes or JSON, optionally compressed with `zlib`.
+
+Each plugin has its own folder in the app's internal storage, so plugins cannot overwrite each other's files with the same name. Writes are atomic (a temporary file replaces the old one), and writes to one file from several threads are serialized. Files that older ZwyLib versions kept in the shared `plugins/cache` folder are moved to the plugin's folder the first time they are opened.
+
+The per-plugin folder, `owner` and the `JsonCacheFile` helpers (`get`, `set`, `update`, `pop`, `edit`) require ZwyLib **3.1.1** or newer.
+
+## Getting Started
+
+```python
+# ... metadata and zwylib import ...
+
+from zwylib import JsonCacheFile
+
+stats = JsonCacheFile("stats.json", {"sent": 0})
+
+
+class MyPlugin(BasePlugin):
+    def on_send_message_hook(self, account, params):
+        stats.set("sent", stats.get("sent", 0) + 1)
+        return HookResult()
+```
+
+With a [`PluginContext`](/plugin-context), `ctx.cache(filename, default)` creates the same `JsonCacheFile`.
+
 ## `zwylib.CacheFile`
 
 ```python
-zwylib.CacheFile(filename: str, read_on_init=True, compress=False)
+CacheFile(filename: str, read_on_init: bool = True, compress: bool = False, *, owner: Optional[str] = None)
 ```
 
-A class for working with a cache file. Supports automatic reading, writing, and optional compression. Used to store simple binary data.
+A file with raw `bytes` content.
 
-### Arguments
+**Constructor Arguments**
+* `filename` (`str`): File name inside the plugin's folder. Must be a plain name, without `/`, `.` or `..`.
+* `read_on_init` (`bool`, default `True`): Read the file right away.
+* `compress` (`bool`, default `False`): Compress the content with `zlib` on write. Compressed files are detected and decompressed on read either way.
+* `owner` (`Optional[str]`, keyword): ID of the plugin whose folder is used. Found from the call stack if omitted.
 
-* `filename` (`str`): Name of the cache file (e.g., `cache.bin`). It will be created inside the plugin's `cache` subfolder.
-* `read_on_init` (`bool`): Automatically read the file contents on object creation. Defaults to `True`.
-* `compress` (`bool`): Use zlib compression when reading/writing. Defaults to `False`.
+**Raises**
+* `ValueError`: If `filename` or `owner` is not a plain name.
+
+### Properties
+
+#### `content: bytes`
+
+The data in memory. Change it, then call [`write`](#write) to save it.
+
+#### `path: str`
+
+Full path of the file.
 
 ### Methods
 
-#### `read()`
+#### `read`
 
 ```python
 CacheFile.read() -> None
 ```
 
-Reads the contents of the file and stores it in `self.content`. If compression is enabled (`compress=True`), the content is automatically decompressed. If an error occurs or the file is missing, `content` will be set to `None`.
+Loads the file into `content`. A missing file leaves `content` unchanged.
 
 ---
 
-#### `write()`
+#### `write`
 
 ```python
 CacheFile.write() -> None
 ```
 
-Writes the current content of `self.content` to the file. If compression is enabled, the data will be compressed using [`zlib`](https://docs.python.org/3/library/zlib.html).
+Saves `content` to the file.
 
 ---
 
-#### `wipe()`
+#### `write_later`
+
+```python
+CacheFile.write_later(delay: float = 2.0) -> None
+```
+
+Saves `content` after `delay` seconds. Calling it again before then restarts the delay, so many quick changes end in one write.
+
+---
+
+#### `flush`
+
+```python
+CacheFile.flush() -> None
+```
+
+Performs a pending [`write_later`](#write_later) right now. Does nothing if no write is pending.
+
+---
+
+#### `wipe`
 
 ```python
 CacheFile.wipe() -> None
 ```
 
-Clears `self.content` (sets it to `None`) and writes an empty value to the file.
+Empties the content and saves the empty file.
 
 ---
 
-#### `delete()`
+#### `delete`
 
 ```python
 CacheFile.delete() -> None
 ```
 
-Deletes the file from disk if it exists. If access is denied — logs a warning but does not throw an exception.
+Deletes the file from storage. `content` in memory is kept.
 
----
-
-### Properties
-
-#### `content: Optional[bytes]`
-
-Contents of the cache. Reading returns `bytes` or `None`. Writing accepts `bytes` or `None`.
-
----
-
-### Example
+**Example**
 
 ```python
-cache = CacheFile("mycache.bin", compress=True)
-cache.content = b"some binary data"
-cache.write()
+avatar = CacheFile("avatar.bin", compress=True)
+avatar.content = downloaded_bytes
+avatar.write()
 ```
-
----
 
 ## `zwylib.JsonCacheFile`
 
 ```python
-zwylib.JsonCacheFile(
-    filename: str,
-    default: Any,
-    read_on_init=True,
-    compress=False
-)
+JsonCacheFile(filename: str, default: Any, read_on_init: bool = True, compress: bool = False, *, owner: Optional[str] = None)
 ```
 
-A subclass of [`zwylib.CacheFile`](/cachefiles#zwylibcachefile) for storing JSON-compatible structures (dicts, lists, etc.). Automatically serializes and deserializes the content.
+A `CacheFile` that stores a JSON value. It has the same methods (`read`, `write`, `write_later`, `flush`, `delete`).
 
-### Arguments
+**Constructor Arguments**
+* `default` (`Any`): The value used when the file is missing or empty. A copy of it is used, so the default itself never changes.
+* Other arguments are the same as for [`CacheFile`](#zwylibcachefile).
 
-* `filename` (`str`): Name of the cache file.
-* `default` (`Any`): Value to be used as initial content if the file is missing or corrupted.
-* `read_on_init` (`bool`): Whether to read contents on init. Defaults to `True`.
-* `compress` (`bool`): Whether to use zlib compression. Defaults to `False`.
-
----
-
-### Methods
-
-#### `read()`
-
-```python
-JsonCacheFile.read() -> None
-```
-
-Reads contents from file and tries to parse it as JSON. If the file is invalid or not decodable — resets `content` to `default`.
-
----
-
-#### `write()`
-
-```python
-JsonCacheFile.write() -> None
-```
-
-Serializes content and writes it to file in UTF-8.
-
----
-
-#### `wipe()`
-
-```python
-JsonCacheFile.wipe() -> None
-```
-
-Resets `json_content` to `default` and saves the file.
-
----
-
-#### `delete()`
-
-```python
-JsonCacheFile.delete() -> None
-```
-
-Deletes the file from disk if it exists. If access is denied — logs a warning but does not throw an exception.
-
----
+If the file cannot be parsed as JSON, it is renamed to `<filename>.broken`, the error is logged and the content becomes a copy of `default`.
 
 ### Properties
 
 #### `content: Any`
 
-Reading returns the current content as a Python object (`dict`, `list`, etc.). If the file was not read — returns `default`. Writing accepts any JSON-serializable object.
+The parsed value. Change it in place or assign a new value, then call `write`.
+
+### Methods
+
+The methods below work when the content is a `dict`; otherwise they raise `TypeError`. Methods that change the content save the file unless `save=False` is passed.
+
+#### `get`
+
+```python
+JsonCacheFile.get(key: str, default: Any = None) -> Any
+```
+
+Returns the value of `key`, or `default`.
 
 ---
 
-### Example
+#### `set`
 
 ```python
-default_value = {"last_run": "2025-07-21"}
-json_cache = JsonCacheFile("meta.json", default=default_value)
+JsonCacheFile.set(key: str, value: Any, *, save: bool = True) -> None
+```
 
-print(json_cache.content["last_run"])
-# "2025-07-21"
+Sets `key` to `value`.
 
-json_cache.content["last_run"] = "2025-07-22"
-json_cache.write()
+---
+
+#### `update`
+
+```python
+JsonCacheFile.update(values: Optional[dict] = None, *, save: bool = True, **kwargs) -> None
+```
+
+Updates several keys at once, like `dict.update`.
+
+---
+
+#### `pop`
+
+```python
+JsonCacheFile.pop(key: str, default: Any = None, *, save: bool = True) -> Any
+```
+
+Removes `key` and returns its value, or `default` if it was missing.
+
+---
+
+#### `get_dict`
+
+```python
+JsonCacheFile.get_dict() -> dict
+```
+
+Returns the content itself (not a copy).
+
+---
+
+#### `edit`
+
+```python
+with JsonCacheFile.edit() as content:
+    ...
+```
+
+Gives the content for changes and saves the file when the block ends. If the block raises, the file is not saved, but changes made to the content in memory stay. Works with any JSON value, not only `dict`.
+
+---
+
+#### `wipe`
+
+```python
+JsonCacheFile.wipe() -> None
+```
+
+Resets the content to a copy of `default` and saves it.
+
+**Example**
+
+```python
+history = JsonCacheFile("history.json", [])
+
+with history.edit() as items:
+    items.append("2026-12-21")
+
+settings = JsonCacheFile("state.json", {})
+settings.update(last_chat=-1234567890, opened=3)
+settings.pop("old_key", save=False)
+settings.write_later()
 ```

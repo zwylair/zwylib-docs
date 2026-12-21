@@ -1,6 +1,6 @@
 # Localization
 
-ZwyLib provides a small helper for building a multi-language string table for your plugin, with attribute-style access, `str.format`-like templating, and Russian/Ukrainian-aware pluralization built in — the same mechanism ZwyLib itself uses for its own settings screen strings.
+ZwyLib builds a string table for your plugin from per-language dictionaries: strings are read as attributes in the app's current language, can be filled like `str.format`, and plural forms are picked by the rules of the language.
 
 ## Getting Started
 
@@ -9,168 +9,147 @@ ZwyLib provides a small helper for building a multi-language string table for yo
 
 from zwylib import locales_controller
 
-_locales = {
+L = locales_controller.generate_locale_class({
     "en": {
         "greeting": "Hello, {name}!",
-        "items_count": ["{n} item", "{n} items"],
+        "files": ["file", "files"],
     },
     "ru": {
         "greeting": "Привет, {name}!",
-        "items_count": ["{n} штука", "{n} штуки", "{n} штук"],
+        "files": ["файл", "файла", "файлов"],
     },
-}
+})
 
-L = locales_controller.generate_locale_class(_locales)
-
-# ...
-print(L.greeting(name="World"))     # "Hello, World!" (or the matching translation)
-print(L.plural("items_count", 3))   # "3 штуки" on a Russian device, "3 items" otherwise
+print(L.greeting(name="World"))                 # "Hello, World!" or "Привет, World!"
+print(5, L.pluralize(5, "files"))               # "5 files" or "5 файлов"
+print(L("greeting", name="Bob", locale="en"))   # "Hello, Bob!" in any language
 ```
 
-Any string containing `{` and `}` becomes callable, so you can fill in placeholders the same way you would with `str.format`. If a key is missing for the active language, ZwyLib falls back to `"en"` (or the first available language if `"en"` isn't present), and finally to the key itself.
+If a key is missing in the current language, the `"en"` dictionary is used (or the first one, if there is no `"en"`), and then the key itself, with a warning in the log.
 
 ## `zwylib.locales_controller`
 
-```python
-zwylib.locales_controller: LocalesController
-```
-
-This global object is created during ZwyLib initialization and tracks the app's current language, notifying subscribers when it changes.
+Tracks the app's language and calls listeners when it changes.
 
 ### Methods
-
-#### `get_current_locale`
-
-```python
-LocalesController.get_current_locale() -> str
-```
-
-Returns the current plural-aware language code (e.g. `"en"`, `"ru"`), refreshing it from the client first if it hasn't been read yet.
-
-**Example**
-
-```python
-zwylib.locales_controller.get_current_locale()
-```
-
----
-
-#### `refresh_locale`
-
-```python
-LocalesController.refresh_locale() -> None
-```
-
-Re-reads the current language from the client and notifies all subscribers registered via [`subscribe_to_refresh`](#subscribe_to_refresh). Called automatically by ZwyLib whenever the app's language changes.
-
----
-
-#### `subscribe_to_refresh`
-
-```python
-LocalesController.subscribe_to_refresh(sub: () -> None) -> None
-```
-
-Registers a callback to run whenever the app's language changes (e.g. to rebuild cached UI that embeds localized strings). The calling plugin's ID is inferred automatically from the call stack and used as the subscription key — a plugin can only have one active subscriber at a time. Automatically unsubscribed when the plugin unloads.
-
-**Parameters**
-* `sub` (() -> `None`): Callback to run on language change.
-
-**Example**
-
-```python
-zwylib.locales_controller.subscribe_to_refresh(lambda: print("Language changed!"))
-```
-
----
-
-#### `unsubscribe_from_refresh`
-
-```python
-LocalesController.unsubscribe_from_refresh(plugin_id: Optional[str] = None) -> None
-```
-
-Removes a previously registered language-change subscriber.
-
-**Parameters**
-* `plugin_id` (`Optional[str]`, default `None`): ID of the plugin whose subscriber should be removed. Inferred automatically from the call stack if omitted.
-
-**Example**
-
-```python
-zwylib.locales_controller.unsubscribe_from_refresh(__id__)
-```
-
----
 
 #### `generate_locale_class`
 
 ```python
-LocalesController.generate_locale_class(dictionaries: Dict[str, Dict[str, str]]) -> Locales
+locales_controller.generate_locale_class(dictionaries: Dict[str, Dict[str, str | List[str]]]) -> Locales
 ```
 
-Builds a `Locales` lookup object out of a `{language_code: {key: value}}` mapping. See [`zwylib.Locales`](#zwyliblocales) below for how to use the result.
+Builds a string table from `{language_code: {key: value}}`. Language codes are the app's plural language codes (`"en"`, `"ru"`, `"uk"`, ...). A value is a string, or a list of plural forms for [`pluralize`](#pluralize).
 
-**Parameters**
-* `dictionaries` (`Dict[str, Dict[str, str]]`): Per-language string tables, keyed by language code (e.g. `"en"`, `"ru"`, `"uk"`).
+---
+
+#### `get_current_locale`
+
+```python
+locales_controller.get_current_locale() -> str
+```
+
+Returns the current language code, e.g. `"en"` or `"ru"`.
+
+---
+
+#### `add_listener`, `remove_listener`
+
+```python
+locales_controller.add_listener(listener: () -> None, owner: Optional[str] = None) -> None
+locales_controller.remove_listener(listener: () -> None, owner: Optional[str] = None) -> None
+```
+
+Adds or removes a function called with no arguments after the user changes the app language. A plugin can have several listeners; adding the same one twice has no effect. `owner` is your plugin ID, found from the call stack if omitted. Listeners are removed when the plugin is unloaded, and the settings screen of a plugin with listeners is rebuilt after the change.
+
+The same is available as [`PluginContext.add_locale_listener`](/plugin-context#add_locale_listener-remove_locale_listener). Requires ZwyLib **3.1.1** or newer.
 
 **Example**
 
 ```python
-L = zwylib.locales_controller.generate_locale_class({
-    "en": {"hello": "Hello!"},
-    "ru": {"hello": "Привет!"},
-})
-```
+def on_language_changed():
+    print("Language is now", locales_controller.get_current_locale())
 
-## `zwylib.Locales`
-
-```python
-zwylib.locales_controller.generate_locale_class(...): Locales
-```
-
-The object returned by [`generate_locale_class`](#generate_locale_class). Should only be obtained that way, not constructed directly.
-
-### Methods
-
-#### `get`
-
-```python
-Locales.get(key: str, dictionary: Optional[Dict[str, str]] = None) -> Union[str, SmartString]
-```
-
-Looks up `key` in the current language's dictionary (or a specific one, if `dictionary` is provided), falling back to the default language and then to `key` itself if not found. Equivalent to plain attribute access (`L.key`). If the resolved value contains `{` and `}`, it's returned as a callable `SmartString` that can be filled in like `str.format`.
-
-**Parameters**
-* `key` (`str`): The string key to look up.
-* `dictionary` (`Optional[Dict[str, str]]`, default `None`): Look up in this specific dictionary instead of the current language's.
-
-**Example**
-
-```python
-L.get("greeting")
-L.greeting  # equivalent
-L.greeting(name="World")  # if the string contains "{name}"
+locales_controller.add_listener(on_language_changed)
 ```
 
 ---
 
-#### `plural`
+#### `subscribe_to_refresh`, `unsubscribe_from_refresh`
 
 ```python
-Locales.plural(key: str, number: int) -> str
+locales_controller.subscribe_to_refresh(sub: () -> None) -> None
+locales_controller.unsubscribe_from_refresh(plugin_id: Optional[str] = None) -> None
 ```
 
-Looks up `key` as a list of plural forms and picks the correct one for `number` in the current language. For `"ru"`/`"uk"`, uses the standard three-form Slavic pluralization rule (one/few/many); for other languages, falls back to a simple singular/plural (or single-form) rule. If `key` doesn't resolve to a list, it's stringified and returned as-is.
+The older single-listener form: a plugin has at most one such subscriber, and a new call replaces it. `unsubscribe_from_refresh` removes it together with all listeners of [`add_listener`](#add_listener-remove_listener).
+
+## String Table
+
+The object returned by `generate_locale_class`.
+
+### Reading Strings
+
+#### Attribute access
+
+```python
+L.key
+```
+
+Returns the string in the current language. A string that contains `{` and `}` is callable: `L.greeting(name="Bob")` fills it like `str.format`. If formatting fails, the unformatted string is returned and a warning is logged.
+
+---
+
+#### Call
+
+```python
+L(key: str, *args, default: Optional[str] = None, locale: Optional[str] = None, **kwargs) -> Any
+```
+
+Returns the string `key`, formatted with `args` and `kwargs` if any are given. Requires ZwyLib **3.1.1** or newer.
 
 **Parameters**
-* `key` (`str`): The string key, expected to resolve to a list of plural forms.
-* `number` (`int`): The quantity to pick a form for.
+* `key` (`str`): The string key.
+* `default` (`Optional[str]`): Returned when no dictionary has `key` (instead of the key itself).
+* `locale` (`Optional[str]`): Language to use instead of the current one.
 
 **Example**
 
 ```python
-L.plural("items_count", 1)   # "1 item" / "1 штука"
-L.plural("items_count", 3)   # "3 items" / "3 штуки"
-L.plural("items_count", 5)   # "5 items" / "5 штук"
+L("greeting", name="Bob")
+L("new_key", default="Fallback text")
+L("greeting", locale="ru", name="Bob")
+```
+
+---
+
+#### `get_with_locale`
+
+```python
+L.get_with_locale(key: str, default: Any = None, locale: Optional[str] = None) -> str
+```
+
+Like the call, without formatting.
+
+### Plurals
+
+#### `pluralize`
+
+```python
+L.pluralize(number: int, key: str, locale: Optional[str] = None) -> str
+```
+
+Picks the plural form of `key` for `number`. The form is returned as it is in the dictionary; it is not formatted with `number`.
+
+* Russian, Ukrainian, Belarusian: three forms (one, few, many): `["файл", "файла", "файлов"]`.
+* Polish, Czech, Slovak, Lithuanian: three forms by the rules of the language.
+* Other languages, or a list with fewer than three forms: the first form for 1, the second for anything else.
+
+If `key` is not a list, it is returned as a string. Requires ZwyLib **3.1.1** or newer.
+
+**Example**
+
+```python
+count = 21
+print(f"{count} {L.pluralize(count, 'files')}")   # "21 files"; in Russian "21 файл"
 ```

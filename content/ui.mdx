@@ -1,353 +1,290 @@
 # UI
 
-ZwyLib bundles a handful of ready-made native UI helpers — popup menus, alert dialogs, text/selection input dialogs, progress bottom sheets, and pickers for chats/users — so plugins don't have to build these from scratch on top of raw Java APIs. Dialog helpers that need a result are coroutines, built on top of [`zwylib.async_manager`](/async).
+Ready-made UI pieces: popup menus, alert dialogs, text input and selector dialogs, a progress bottom sheet and chat pickers. They can be used from any thread: UI work is moved to the UI thread for you.
 
-## `zwylib.UI`
+Import these classes from `zwylib` directly (`from zwylib import AlertDialog`); this requires ZwyLib **3.1.1** or newer.
 
-```python
-class UI
-```
-
-Namespace class grouping together simple, native UI widgets.
-
-### `UI.PopupMenuBuilder`
+## `zwylib.PopupMenuBuilder`
 
 ```python
-UI.PopupMenuBuilder(view: View)
+PopupMenuBuilder(view: View)
 ```
 
-Builds and shows a context (popup) menu anchored to a given Android `View`.
+Builds a popup menu anchored to `view`.
 
-**Constructor Arguments**
-- `view` (`View`): The view the popup menu should be anchored to.
+### Methods
 
-#### Methods
-
-##### `add_item`
+#### `add_item`
 
 ```python
-PopupMenuBuilder.add_item(item: UI.PopupMenuItem) -> None
+PopupMenuBuilder.add_item(item: PopupMenuItem) -> None
 ```
 
-Adds an item to the menu. Order of calls determines display order.
-
-**Parameters**
-* `item` (`UI.PopupMenuItem`): The item to add.
-
-**Example**
-
-```python
-builder = zwylib.UI.PopupMenuBuilder(some_view)
-builder.add_item(zwylib.UI.PopupMenuItem(
-    text="Delete",
-    on_click=lambda: print("deleted"),
-    icon="msg_delete",
-    is_red=True,
-))
-builder.show()
-```
+Adds an item to the menu.
 
 ---
 
-##### `show`
+#### `show`
 
 ```python
 PopupMenuBuilder.show() -> None
 ```
 
-Displays the built popup menu anchored to the constructor's `view`.
+Shows the menu over the current screen.
 
----
-
-### `UI.PopupMenuItem`
+**Example**
 
 ```python
-UI.PopupMenuItem(text: str, on_click: () -> None, icon: str, is_red: bool = False)
+from zwylib import PopupMenuBuilder, PopupMenuItem
+
+menu = PopupMenuBuilder(anchor_view)
+menu.add_item(PopupMenuItem("Copy", lambda: print("copy"), "msg_copy"))
+menu.add_item(PopupMenuItem("Delete", lambda: print("delete"), "msg_delete", is_red=True))
+menu.show()
 ```
 
-Dataclass describing a single entry in a [`PopupMenuBuilder`](#uipopupmenubuilder).
-
-**Arguments**
-- `text` (`str`): Item label.
-- `on_click` (() -> `None`): Called when the item is tapped.
-- `icon` (`str`): Drawable resource name shown next to the item.
-- `is_red` (`bool`, default `False`): Whether to render the item in the destructive/red style.
-
----
-
-### `UI.AlertDialog`
+## `zwylib.PopupMenuItem`
 
 ```python
-UI.AlertDialog(title: str, text: str, buttons: List[UI.AlertButton])
+@dataclass
+class PopupMenuItem:
+    text: str
+    on_click: () -> None
+    icon: str
+    is_red: bool = False
 ```
 
-A simple title + message alert dialog with up to three buttons (positive/negative/neutral).
+One item of a popup menu. `icon` is a drawable name, such as `"msg_copy"`; `is_red` paints the item red.
 
-**Constructor Arguments**
-- `title` (`str`): Dialog title.
-- `text` (`str`): Dialog message body.
-- `buttons` (`List[UI.AlertButton]`): Buttons to show. `None` entries are ignored, letting you conditionally omit a button.
+## `zwylib.AlertDialog`
 
-#### Methods
+```python
+AlertDialog(title: str, text: str, buttons: List[AlertButton])
+```
 
-##### `show`
+A simple alert with a title, a message and up to three buttons. It can be closed by tapping outside.
+
+### Methods
+
+#### `show`
 
 ```python
 AlertDialog.show() -> None
 ```
 
-Displays the dialog. Does nothing (and logs a warning) if this instance is already showing.
-
-**Example**
-
-```python
-dialog = zwylib.UI.AlertDialog(
-    title="Delete plugin?",
-    text="This cannot be undone.",
-    buttons=[
-        zwylib.UI.AlertButton("Cancel", type=AlertDialogBuilder.BUTTON_NEGATIVE),
-        zwylib.UI.AlertButton("Delete", red=True, on_click=lambda b, w: do_delete()),
-    ],
-)
-dialog.show()
-```
+Shows the alert. Does nothing if this alert is already shown.
 
 ---
 
-##### `dismiss`
+#### `dismiss`
 
 ```python
 AlertDialog.dismiss() -> None
 ```
 
-Dismisses the dialog if it's currently showing.
+Closes the alert if it is shown.
 
----
-
-### `UI.AlertButton`
+**Example**
 
 ```python
-UI.AlertButton(
-    text: str,
-    on_click: Optional[(AlertDialogBuilder, int) -> None] = None,
-    type: int = AlertDialogBuilder.BUTTON_POSITIVE,
+from zwylib import AlertDialog, AlertButton
+from ui.alert import AlertDialogBuilder
+
+AlertDialog("Reset settings?", "This can't be undone.", [
+    AlertButton("Reset", lambda builder, which: reset_settings(), red=True),
+    AlertButton("Cancel", type=AlertDialogBuilder.BUTTON_NEGATIVE),
+]).show()
+```
+
+## `zwylib.AlertButton`
+
+```python
+@dataclass
+class AlertButton:
+    text: str
+    on_click: Optional[(AlertDialogBuilder, int) -> None] = None
+    type: int = AlertDialogBuilder.BUTTON_POSITIVE
     red: bool = False
-)
 ```
 
-Dataclass describing a single button in an [`AlertDialog`](#uialertdialog).
+A button of an `AlertDialog`. `type` is one of `AlertDialogBuilder.BUTTON_POSITIVE`, `BUTTON_NEGATIVE` or `BUTTON_NEUTRAL` (from `ui.alert`), one button per type. A button closes the alert after `on_click`.
 
-**Arguments**
-- `text` (`str`): Button label.
-- `on_click` (`Optional[(AlertDialogBuilder, int) -> None]`, default `None`): Called with the dialog builder and the clicked button's index/id.
-- `type` (`int`, default `AlertDialogBuilder.BUTTON_POSITIVE`): One of `AlertDialogBuilder.BUTTON_POSITIVE`, `BUTTON_NEGATIVE`, or `BUTTON_NEUTRAL`, determining the button's position.
-- `red` (`bool`, default `False`): Whether to render the button text in the destructive/red style.
+## `zwylib.StringInputDialog`
 
----
+### Methods
 
-### `UI.StringInputDialog`
+#### `show`
 
 ```python
-class StringInputDialog
+async StringInputDialog.show(title: str, initial_text: str = "", hint: str = "") -> Optional[str]
 ```
 
-A single-line/multi-line text input dialog.
-
-#### Methods
-
-##### `show`
-
-```python
-StringInputDialog.show(title: str, initial_text="", hint="") -> Optional[str]
-```
-
-Coroutine — shows a text input dialog and returns the entered text, or `None` if the dialog was dismissed without confirming.
-
-**Parameters**
-* `title` (`str`): Dialog title.
-* `initial_text` (`str`, default `""`): Text pre-filled into the input field.
-* `hint` (`str`, default `""`): Placeholder text shown when the field is empty.
+Shows a dialog with a text field and waits for the user. Returns the entered text, or `None` if the dialog was cancelled.
 
 **Example**
 
 ```python
-async def ask_name():
-    name = await zwylib.UI.StringInputDialog.show("Your name", hint="John Doe")
+from zwylib import StringInputDialog, async_manager
+
+async def rename():
+    name = await StringInputDialog.show("New name", initial_text="Untitled", hint="Name")
     if name is not None:
-        print(f"Got: {name}")
+        print("Renamed to", name)
+
+async_manager.submit(rename())
 ```
 
----
+## `zwylib.SelectorDialog`
 
-### `UI.SelectorDialog`
+### Methods
+
+#### `show`
 
 ```python
-class SelectorDialog
+async SelectorDialog.show(title: str, items: List[str], current_index: int = -1) -> Optional[int]
 ```
 
-A single-choice selection dialog rendered as a list of radio buttons.
-
-#### Methods
-
-##### `show`
-
-```python
-SelectorDialog.show(title: str, items: List[str], current_index: int = -1) -> Optional[int]
-```
-
-Coroutine — shows a selection dialog and returns the index of the chosen item, or `None` if the dialog was dismissed without a selection.
-
-**Parameters**
-* `title` (`str`): Dialog title.
-* `items` (`List[str]`): Labels to show, in order.
-* `current_index` (`int`, default `-1`): Index pre-selected when the dialog opens. `-1` means no item is pre-selected.
+Shows a list of radio buttons and waits for the user. Returns the index of the chosen item, or `None` if the dialog was cancelled. `current_index` marks the item that is selected now.
 
 **Example**
 
 ```python
-async def ask_theme():
-    index = await zwylib.UI.SelectorDialog.show("Theme", ["Light", "Dark", "System"], current_index=2)
+async def choose_theme():
+    index = await SelectorDialog.show("Theme", ["Light", "Dark", "System"], current_index=2)
     if index is not None:
-        print(f"Chosen: {index}")
+        theme.set(index)
 ```
 
----
-
-### `UI.BottomSheet`
+## `zwylib.BottomSheet`
 
 ```python
-UI.BottomSheet(
+BottomSheet(
     title: str,
     description: Optional[str],
     sticker: str,
-    worker: (UI.BottomSheet) -> None,
-    on_finish: Optional[(UI.BottomSheet) -> None] = None,
-    on_dismiss: Optional[(UI.BottomSheet) -> None] = None
+    worker: (BottomSheet) -> None,
+    on_finish: Optional[(BottomSheet) -> None] = None,
+    on_dismiss: Optional[(BottomSheet) -> None] = None
 )
 ```
 
-A non-dismissible bottom sheet with a sticker, title, description, and progress bar — meant for showing progress of a longer-running background task (e.g. downloading/installing something).
+A bottom sheet with a sticker, a title, a progress bar and a status line, for showing the progress of a longer task. The user can't close it: it closes when the task calls [`finish`](#finish).
 
 **Constructor Arguments**
-- `title` (`str`): Sheet title.
-- `description` (`Optional[str]`): Initial description text shown under the progress bar.
-- `sticker` (`str`): Sticker reference in `"pack_name/index"` form, shown at the top of the sheet.
-- `worker` ((`UI.BottomSheet`) -> `None`): Function that performs the actual work. Called (via [`safe_func_call`](/utilities#zwylibsafe_func_call)) when [`start_worker`](#start_worker) is invoked, receiving the sheet instance itself so it can call [`update_status`](#update_status) / [`finish`](#finish). May be a coroutine function.
-- `on_finish` (`Optional[(UI.BottomSheet) -> None]`, default `None`): Called after the sheet is dismissed via [`finish`](#finish).
-- `on_dismiss` (`Optional[(UI.BottomSheet) -> None]`, default `None`): Called whenever the sheet is dismissed, by any means.
+* `title` (`str`): Title of the sheet.
+* `description` (`Optional[str]`): Status line under the progress bar.
+* `sticker` (`str`): A sticker as `"<sticker set short name>/<index>"`.
+* `worker` (`(BottomSheet) -> None`): The task. It receives the sheet and reports progress with `update_status`. It can be a coroutine function.
+* `on_finish` (`Optional[(BottomSheet) -> None]`): Called by `finish`.
+* `on_dismiss` (`Optional[(BottomSheet) -> None]`): Called when the sheet is closed in any way.
 
-#### Methods
+### Properties
 
-##### `show`
+#### `dismissed: bool`
+
+`True` once the sheet has been closed.
+
+### Methods
+
+#### `show`
 
 ```python
 BottomSheet.show() -> None
 ```
 
-Displays the sheet.
+Shows the sheet.
 
 ---
 
-##### `start_worker`
+#### `start_worker`
 
 ```python
 BottomSheet.start_worker() -> None
 ```
 
-Invokes the `worker` function passed to the constructor, passing this sheet instance as its only argument.
-
-**Example**
-
-```python
-def do_work(sheet: "zwylib.UI.BottomSheet"):
-    sheet.update_status(0.5, "Halfway there...")
-    ...
-    sheet.finish()
-
-sheet = zwylib.UI.BottomSheet("Installing", "Starting...", "MyPack/1", do_work)
-sheet.show()
-sheet.start_worker()
-```
+Calls `worker` with the sheet. A regular function runs right away on the calling thread, so call `start_worker` from a background thread for long work; a coroutine function runs on ZwyLib's [event loop](/async).
 
 ---
 
-##### `update_status`
+#### `update_status`
 
 ```python
 BottomSheet.update_status(progress: float, text: str) -> None
 ```
 
-Updates the progress bar and description text.
-
-**Parameters**
-* `progress` (`float`): Progress fraction from `0.0` to `1.0` (values above `1.0` are clamped).
-* `text` (`str`): New description text.
+Sets the progress (`0.0` to `1.0`) and the status line.
 
 ---
 
-##### `finish`
+#### `finish`
 
 ```python
 BottomSheet.finish() -> None
 ```
 
-Dismisses the sheet and calls `on_finish`, if provided.
+Calls `on_finish`, then closes the sheet (and `on_dismiss` is called).
 
+**Example**
+
+```python
+import asyncio
+from zwylib import BottomSheet
+
+async def download(sheet: BottomSheet):
+    for step in range(1, 11):
+        await asyncio.sleep(0.3)
+        sheet.update_status(step / 10, f"Downloading {step * 10}%")
+    sheet.finish()
+
+sheet = BottomSheet("Downloading", "Starting...", "UtyaDuck/1", download)
+sheet.show()
+sheet.start_worker()
+```
 
 ## `zwylib.DialogPicker`
 
-```python
-class DialogPicker
-```
-
-Presents native chat/user picker screens and awaits the user's selection.
+Screens for choosing chats. Both methods must be awaited in a coroutine, and raise an `Exception` if the user closes the screen without choosing. The same pickers are available on [`PluginContext`](/plugin-context#dialog-pickers) without the `owner` argument.
 
 ### Methods
 
 #### `pick_dialogs`
 
 ```python
-DialogPicker.pick_dialogs(
-    pre_picked: Optional[List[int]] = None,
-    chats_only=False
-) -> PickedDialogs
+async DialogPicker.pick_dialogs(pre_picked: Optional[List[int]] = None, chats_only: bool = False, *, owner: Optional[str] = None) -> PickedDialogs
 ```
 
-Coroutine — opens the multi-select "share with" screen and returns what the user picked.
+Lets the user choose several users and chats.
 
 **Parameters**
-* `pre_picked` (`Optional[List[int]]`, default `None`): Peer IDs to pre-select when the screen opens.
-* `chats_only` (`bool`, default `False`): If `True`, filters the list down to chats/channels only, hiding individual users.
-
-**Example**
-
-```python
-async def choose():
-    picked = await zwylib.DialogPicker.pick_dialogs(chats_only=True)
-    print(picked.chats)
-```
+* `pre_picked` (`Optional[List[int]]`): Chat IDs (positive) to show as already selected.
+* `chats_only` (`bool`, default `False`): Hide users from the list.
+* `owner` (`Optional[str]`, keyword): ID of your plugin. Found from the call stack if omitted.
 
 ---
 
 #### `pick_chat`
 
 ```python
-DialogPicker.pick_chat(groups=True, channels=True, topics=False) -> TopicKey
+async DialogPicker.pick_chat(groups: bool = True, channels: bool = True, topics: bool = False, *, owner: Optional[str] = None) -> TopicKey
 ```
 
-Coroutine — opens the single-select dialogs screen and returns the chosen chat (and topic, if applicable). Raises an exception if the picker is cancelled.
+Lets the user choose one group or channel.
 
 **Parameters**
-* `groups` (`bool`, default `True`): Whether groups/megagroups are selectable.
-* `channels` (`bool`, default `True`): Whether channels are selectable.
-* `topics` (`bool`, default `False`): Whether forum topics can be selected in addition to the chat itself.
+* `groups` (`bool`, default `True`): Show groups.
+* `channels` (`bool`, default `True`): Show channels.
+* `topics` (`bool`, default `False`): Let the user choose a forum topic.
+* `owner` (`Optional[str]`, keyword): ID of your plugin. Found from the call stack if omitted.
 
 **Example**
 
 ```python
-async def choose():
-    result = await zwylib.DialogPicker.pick_chat(topics=True)
-    print(result.dialog_id, result.topic_id)
+async def choose_chats():
+    try:
+        picked = await DialogPicker.pick_dialogs(chats_only=True)
+    except Exception:
+        return
+    print("Users:", picked.users, "chats:", picked.chats)
 ```
 
 ## `zwylib.PickedDialogs`
@@ -359,15 +296,11 @@ class PickedDialogs:
     chats: List[int]
 ```
 
-Result of [`DialogPicker.pick_dialogs`](#pick_dialogs) — the peer IDs the user selected, split into `users` and `chats`.
+The result of `pick_dialogs`: user IDs and chat IDs, both positive.
 
-## `zwylib.TopicKey`
+## Picked Chat
 
-```python
-@dataclass
-class TopicKey:
-    dialog_id: int
-    topic_id: int
-```
+The result of `pick_chat` has two fields:
 
-Result of [`DialogPicker.pick_chat`](#pick_chat) — the picked chat's ID and, if applicable, the picked topic's ID (`0` when no topic was selected).
+* `dialog_id` (`int`): The ID of the chosen chat, positive.
+* `topic_id` (`int`): The ID of the chosen forum topic, or `0`.

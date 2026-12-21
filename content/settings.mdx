@@ -1,48 +1,47 @@
 # Settings
 
-ZwyLib provides a small framework for declaring persistent, per-plugin settings and binding them directly to exteraGram's settings-screen components (`Input`, `Selector`, `Switch`), so you don't have to wire storage and UI together by hand.
+ZwyLib declares persistent, per-plugin settings and binds them to exteraGram's settings-screen components (`Input`, `Selector`, `Switch`), so storage and UI are wired together for you.
 
 ## Getting Started
 
-Declare each setting once as a `SettingEntry`, then bind it to a settings-screen component when building your plugin's preferences:
+Declare each setting once as a `SettingEntry`, then bind it to a component in `create_settings`:
 
 ```python
 # ... metadata and zwylib import ...
 
-from zwylib import SettingEntry
+ctx = zwylib.plugin_context(__id__)
+greeting = ctx.setting("greeting", "Hello!", icon="msg_edit")
+notify = ctx.setting("notify", True, icon="msg_notifications")
 
-class MySettings:
-    greeting = SettingEntry("greeting", "Hello!", icon="msg_edit")
-    notify = SettingEntry("notify", True, icon="msg_notifications")
 
 class MyPlugin(BasePlugin):
     def create_settings(self):
         return [
-            MySettings.greeting.as_input(text="Greeting text"),
-            MySettings.notify.as_switch(text="Show notifications"),
+            greeting.as_input(text="Greeting text"),
+            notify.as_switch(text="Show notifications"),
         ]
 ```
 
-Reading and writing a setting from anywhere in your plugin is then just:
+Read and write the settings anywhere in the plugin:
 
 ```python
-current = MySettings.greeting.get()
-MySettings.greeting.set("Hi there!")
+current = greeting.get()
+greeting.set("Hi there!")
 ```
 
 ## `zwylib.SettingEntry`
 
 ```python
-SettingEntry(key: str, default: Any, icon: Optional[str] = None)
+SettingEntry(key: str, default: Any, icon: Optional[str] = None, *, owner: Optional[str] = None)
 ```
 
-Describes a single named setting belonging to the calling plugin. The owning plugin ID is inferred automatically from the call stack at construction time, so `SettingEntry` instances should be created at your plugin's module level (not inside a function called from elsewhere).
+One named setting of a plugin. [`PluginContext.setting`](/plugin-context#setting) creates it with `owner` set.
 
 **Constructor Arguments**
-
-- `key` (`str`): Unique key identifying this setting within your plugin's settings.
-- `default` (`Any`): Value returned by [`get`](#get) when the setting hasn't been set yet.
-- `icon` (`Optional[str]`, default `None`): Drawable resource name used when this entry is bound to a settings-screen component via [`as_input`](#as_input), [`as_selector`](#as_selector), or [`as_switch`](#as_switch).
+* `key` (`str`): Key of the setting, unique within your plugin.
+* `default` (`Any`): Value returned while the setting is not set.
+* `icon` (`Optional[str]`): Drawable name used when the entry is bound to a component.
+* `owner` (`Optional[str]`, keyword): ID of the plugin the setting belongs to. Found from the call stack if omitted, so without it create entries at module level of your plugin. Requires ZwyLib **3.1.1** or newer.
 
 ### Methods
 
@@ -52,31 +51,28 @@ Describes a single named setting belonging to the calling plugin. The owning plu
 SettingEntry.get() -> Any
 ```
 
-Returns the current value of this setting, or `default` if it hasn't been set.
+Returns the current value, or `default`.
 
 ---
 
 #### `safe_get`
 
 ```python
-SettingEntry.safe_get(
-    factory: (Any) -> _T,
-    bulletin_text: str = None,
-    log_text: str = None
-) -> _T
+SettingEntry.safe_get(factory: (Any) -> T, bulletin_text: Optional[str] = None, log_text: Optional[str] = None) -> T
 ```
 
-Reads the setting and passes it through `factory` (e.g. `int`, `float`, a custom parser), falling back to `factory(default)` and logging the error if either the read or the conversion fails.
+Reads the setting and converts it with `factory` (`int`, `float`, your own parser). If reading or converting fails, the error is logged and `factory(default)` is returned.
 
 **Parameters**
-* `factory` ((`Any`) -> `_T`): Function used to convert the raw stored value into the desired type.
-* `bulletin_text` (`str`, optional): If provided, shown as an error bulletin when the conversion fails.
-* `log_text` (`str`, optional): Custom message logged when the conversion fails. Defaults to a generic message naming the setting's key.
+* `factory` (`(Any) -> T`): Converts the stored value.
+* `bulletin_text` (`Optional[str]`): Shown as an error bulletin on failure, once per setting until the app restarts.
+* `log_text` (`Optional[str]`): Message logged on failure instead of the default one.
 
 **Example**
 
 ```python
-timeout = S.autoupdate_timeout.safe_get(int, bulletin_text="Invalid timeout, using default.")
+timeout = ctx.setting("timeout", "600")
+seconds = timeout.safe_get(int, bulletin_text="Invalid timeout, using the default")
 ```
 
 ---
@@ -87,202 +83,118 @@ timeout = S.autoupdate_timeout.safe_get(int, bulletin_text="Invalid timeout, usi
 SettingEntry.set(value: Any) -> None
 ```
 
-Persists a new value for this setting and reloads the plugin's settings screen.
-
-**Parameters**
-* `value` (`Any`): The new value to store.
-
-**Example**
-
-```python
-S.enable_autoupdates.set(False)
-```
+Saves a new value and rebuilds the plugin's settings screen.
 
 ---
 
-#### `as_input`
+#### `as_input`, `as_selector`, `as_switch`
 
 ```python
 SettingEntry.as_input(**kwargs) -> Input
-```
-
-Builds a [`ui.settings.Input`](https://plugins.exteragram.app/docs/settings-components) component bound to this entry — `key`, `default`, and `icon` (if set) are filled in automatically.
-
-**Parameters**
-* `**kwargs`: Any other `Input` constructor arguments (`text`, `subtext`, `on_change`, etc.).
-
-**Example**
-
-```python
-S.autoupdate_timeout.as_input(text="Update check interval (seconds)")
-```
-
----
-
-#### `as_selector`
-
-```python
 SettingEntry.as_selector(**kwargs) -> Selector
-```
-
-Builds a [`ui.settings.Selector`](https://plugins.exteragram.app/docs/settings-components) component bound to this entry — `key`, `default`, and `icon` (if set) are filled in automatically.
-
-**Parameters**
-* `**kwargs`: Any other `Selector` constructor arguments (`text`, `items`, `on_change`, etc.).
-
-**Example**
-
-```python
-S.theme.as_selector(text="Theme", items=["Light", "Dark", "System"])
-```
-
----
-
-#### `as_switch`
-
-```python
 SettingEntry.as_switch(**kwargs) -> Switch
 ```
 
-Builds a [`ui.settings.Switch`](https://plugins.exteragram.app/docs/settings-components) component bound to this entry — `key`, `default`, and `icon` (if set) are filled in automatically.
-
-**Parameters**
-* `**kwargs`: Any other `Switch` constructor arguments (`text`, `subtext`, `on_change`, etc.).
+Build a [`ui.settings`](https://plugins.exteragram.app/docs/settings-components) component bound to the entry: `key`, `default` and `icon` (if set) are filled in. Other arguments (`text`, `subtext`, `items`, `on_change`, ...) are passed to the component. An exception in `on_change` is logged instead of reaching the settings screen.
 
 **Example**
 
 ```python
-S.enable_autoupdates.as_switch(text="Show notifications")
+theme = ctx.setting("theme", 0)
+
+theme.as_selector(text="Theme", items=["Light", "Dark", "System"])
 ```
 
 ## `zwylib.SettingsManager`
 
-```python
-class SettingsManager
-```
-
-Lower-level static access to plugin settings storage, used internally by `SettingEntry` and available directly if you'd rather not declare entries (e.g. for dynamic keys).
+Direct access to settings storage by key, for keys you don't declare as entries (for example, generated ones). [`PluginContext`](/plugin-context#get_setting-set_setting) has the same methods without the `plugin_id` argument.
 
 ### Methods
 
 #### `get`
 
 ```python
-SettingsManager.get(
-    plugin_id: str,
-    item: Union[str, SettingEntry],
-    default: Optional[_T] = None
-) -> Optional[_T]
+SettingsManager.get(plugin_id: str, item: str | SettingEntry, default: Any = None) -> Any
 ```
 
-Reads a setting's value for the given plugin.
-
-**Parameters**
-* `plugin_id` (`str`): ID of the plugin the setting belongs to.
-* `item` (`Union[str, SettingEntry]`): Either a raw key string, or a `SettingEntry` (whose own `default` is used unless overridden).
-* `default` (`Optional[_T]`, default `None`): Fallback value when `item` is a plain string key. Ignored if `item` is a `SettingEntry`.
-
-**Example**
-
-```python
-from zwylib import SettingsManager
-
-SettingsManager.get("MyPluginID", "greeting", "Hello!")
-```
+Reads a setting. For a `SettingEntry`, its own default is used and `default` is ignored.
 
 ---
 
 #### `set`
 
 ```python
-SettingsManager.set(
-    plugin_id: str,
-    item: Union[str, SettingEntry],
-    value: Any,
-    reload_settings=True
-) -> None
+SettingsManager.set(plugin_id: str, item: str | SettingEntry, value: Any, reload_settings: bool = True) -> None
 ```
 
-Writes a setting's value for the given plugin.
-
-**Parameters**
-* `plugin_id` (`str`): ID of the plugin the setting belongs to.
-* `item` (`Union[str, SettingEntry]`): Either a raw key string, or a `SettingEntry`.
-* `value` (`Any`): The new value to store.
-* `reload_settings` (`bool`, default `True`): Whether to reload the plugin's settings screen after writing.
-
-**Example**
-
-```python
-SettingsManager.set("MyPluginID", "greeting", "Hi!")
-```
+Writes a setting and rebuilds the plugin's settings screen unless `reload_settings` is `False`.
 
 ---
 
 #### `reload`
 
 ```python
-SettingsManager.reload(plugin_id: str = None) -> None
+SettingsManager.reload(plugin_id: Optional[str] = None) -> None
 ```
 
-Reloads a plugin's settings from disk, refreshing its settings screen. Called automatically by [`set`](#set-1) unless `reload_settings=False`.
-
-**Parameters**
-* `plugin_id` (`str`, optional): ID of the plugin to reload. Inferred automatically from the call stack if omitted.
+Rebuilds the plugin's settings screen. `plugin_id` is found from the call stack if omitted.
 
 ---
 
 #### `remove_setting`
 
 ```python
-SettingsManager.remove_setting(key: str, plugin_id: str = None) -> None
+SettingsManager.remove_setting(key: str, plugin_id: Optional[str] = None) -> None
 ```
 
-Deletes a single setting key from storage entirely (as opposed to resetting it to a default).
-
-**Parameters**
-* `key` (`str`): Key of the setting to remove.
-* `plugin_id` (`str`, optional): ID of the plugin the setting belongs to. Inferred automatically from the call stack if omitted.
+Deletes the stored value, so the setting returns to its default.
 
 **Example**
 
 ```python
-SettingsManager.remove_setting("legacy_flag")
+SettingsManager.set(__id__, f"chat_{chat_id}_muted", True, reload_settings=False)
+SettingsManager.remove_setting("legacy_flag", __id__)
 ```
 
 ## Expandable Switches
 
-For a group of related boolean settings — feature toggles, debloat options, and the like — `ExpandableSwitchManager` builds a single collapsible "select all" switch that expands into individual checkboxes for each option, without you having to manage the collapsed/expanded state yourself.
+An expandable switch is one "select all" switch for a group of boolean settings, which expands into a checkbox per option. ZwyLib keeps its expanded state and counts the checked options (`2/3`).
 
 ```python
 # ... metadata and zwylib import ...
 
-from zwylib import SettingEntry, ExpandableOption, ExpandableSwitchManager
+from zwylib import ExpandableOption
 
-def on_feature_toggled(feature_id: int, enabled: bool):
-    print(f"Feature {_features[feature_id]} {'enabled' if enabled else 'disabled'}!")
-
-_features = {
-    1: "Camera integration",
-    2: "Cloud sync",
-    3: "Background updates",
+ctx = zwylib.plugin_context(__id__)
+features = {
+    "camera": "Camera integration",
+    "sync": "Cloud sync",
+    "updates": "Background updates",
 }
 
-_options = [
+
+def on_feature_toggled(feature: str, enabled: bool):
+    print(feature, "enabled" if enabled else "disabled")
+
+
+options = [
     ExpandableOption(
         text=label,
-        settings_entry=SettingEntry(f"feature_{feature_id}_enabled", True),
-        on_toggle=lambda enabled, feature_id=feature_id: on_feature_toggled(feature_id, enabled),
+        settings_entry=ctx.setting(f"feature_{key}", True),
+        on_toggle=lambda enabled, key=key: on_feature_toggled(key, enabled),
     )
-    for feature_id, label in _features.items()
+    for key, label in features.items()
 ]
+
 
 class MyPlugin(BasePlugin):
     def create_settings(self):
-        return ExpandableSwitchManager.generate("Extra features", _options)
+        return [
+            *ctx.expandable_switch("Extra features", options),
+        ]
 ```
 
-Each `ExpandableOption`'s `on_toggle` only ever receives the new `bool` state — the `feature_id=feature_id` default-argument trick above is what lets a single shared callback still know which switch triggered it.
+If the group fails to build, it is replaced with an error row and the error is logged, so the rest of the settings screen still opens.
 
 ## `zwylib.ExpandableOption`
 
@@ -294,12 +206,12 @@ class ExpandableOption:
     on_toggle: Optional[(bool) -> None] = None
 ```
 
-Describes one row inside an expandable switch group.
+One checkbox of an expandable switch.
 
 **Fields**
-- `text` (`str`): Label shown next to the checkbox.
-- `settings_entry` (`SettingEntry`): The setting this option reads from and writes to.
-- `on_toggle` (`Optional[(bool) -> None]`, default `None`): Called with the new state whenever this option is toggled, either directly or via the group's "select all" switch.
+* `text` (`str`): Label of the checkbox.
+* `settings_entry` (`SettingEntry`): The boolean setting it shows and changes.
+* `on_toggle` (`Optional[(bool) -> None]`): Called with the new value when the option changes, by its checkbox or by the main switch.
 
 ### Methods
 
@@ -309,35 +221,33 @@ Describes one row inside an expandable switch group.
 ExpandableOption.toggle() -> None
 ```
 
-Flips this option's current value and calls `on_toggle`, if set. This is what the checkbox's own click handler calls internally — you generally won't need to call it yourself.
+Inverts the value, calls `on_toggle` and rebuilds the settings screen.
 
-## `zwylib.ExpandableSwitchManager`
+---
+
+#### `set_value`
 
 ```python
-class ExpandableSwitchManager
+ExpandableOption.set_value(value: bool) -> None
 ```
+
+Sets the value, calls `on_toggle` and rebuilds the settings screen.
+
+## `zwylib.ExpandableSwitchManager`
 
 ### Methods
 
 #### `generate`
 
 ```python
-ExpandableSwitchManager.generate(
-    main_switch_text: str,
-    connected_options: List[ExpandableOption]
-) -> List[Custom]
+ExpandableSwitchManager.generate(main_switch_text: str, connected_options: List[ExpandableOption], *, owner: Optional[str] = None) -> List[Custom]
 ```
 
-Builds (or retrieves, if already built) the collapsible switch group for `main_switch_text` and returns its current list of `ui.settings.Custom` entries — just splice the result straight into whatever `create_settings` returns. The group's collapsed/expanded state and its "select all" checked state are tracked automatically, keyed by `main_switch_text`, for as long as the plugin stays loaded.
+Returns the settings items of the group: put them into the list `create_settings` returns. The group's state is kept by `main_switch_text` while the plugin is loaded, so keep the text the same between calls.
 
 **Parameters**
-* `main_switch_text` (`str`): Label for the group's top-level switch, and the key used to look up its state on subsequent calls — keep it stable across `create_settings` calls.
-* `connected_options` (`List[ExpandableOption]`): The individual toggles belonging to this group.
+* `main_switch_text` (`str`): Label of the main switch.
+* `connected_options` (`List[ExpandableOption]`): The options of the group.
+* `owner` (`Optional[str]`, keyword): ID of your plugin. Found from the call stack if omitted. Requires ZwyLib **3.1.1** or newer.
 
-**Example**
-
-```python
-class MyPlugin(BasePlugin):
-    def create_settings(self):
-        return ExpandableSwitchManager.generate("Extra features", _options)
-```
+[`PluginContext.expandable_switch`](/plugin-context#expandable_switch) calls it with `owner` set.

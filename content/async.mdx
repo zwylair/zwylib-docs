@@ -1,6 +1,6 @@
 # Async
 
-ZwyLib runs a dedicated background thread with its own `asyncio` event loop, so plugins can use coroutines without blocking the UI thread or setting up their own loop/thread management. Most of ZwyLib's own async features ([Requests](/requests), [async commands](/commands#async-commands), the [dialog pickers](/ui#zwylibdialogpicker) and input dialogs) are built on top of it.
+ZwyLib runs one background thread with its own `asyncio` event loop, shared by all plugins, so plugin code can use coroutines without blocking the UI thread or managing its own loop. ZwyLib's own async features ([Requests](/requests), [async commands](/commands#async-commands), [chat pickers](/ui#zwylibdialogpicker), input dialogs) run on it too.
 
 ## Getting Started
 
@@ -9,80 +9,101 @@ ZwyLib runs a dedicated background thread with its own `asyncio` event loop, so 
 
 from zwylib import async_manager, Requests
 
-async def do_something(peer_id: int):
-    response = await Requests.get_message(peer_id, 1)
-    print(response)
+
+async def load_first_message(peer_id: int):
+    message = await Requests.get_message(peer_id, 1)
+    print(message)
+
 
 class MyPlugin(BasePlugin):
-    def on_send_message_hook(self, account, params) -> HookResult:
-        async_manager.run_task(do_something(params.peer))
-        return HookResult()
+    def on_plugin_load(self):
+        async_manager.submit(load_first_message(-1234567890))
 ```
 
-## `zwylib.AsyncManager`
+With a [`PluginContext`](/plugin-context), use `ctx.submit(...)` and `ctx.cancel_tasks()`.
 
-```python
-zwylib.async_manager: AsyncManager
-```
+## `zwylib.async_manager`
 
-This global object is created during ZwyLib initialization and manages a single background thread/event loop shared by all plugins. You should only use its documented methods and the `loop` property.
+The object that owns the shared event loop. Every task is registered under the plugin that started it, and all tasks of a plugin are cancelled when the plugin is unloaded.
 
 ### Properties
 
-#### `loop: AbstractEventLoop`
+#### `loop: asyncio.AbstractEventLoop`
 
-The event loop running on ZwyLib's background thread. Useful for creating your own `Future`s (`async_manager.loop.create_future()`) or scheduling thread-safe callbacks (`async_manager.loop.call_soon_threadsafe(...)`) when integrating with Java callback-based APIs.
+The shared event loop. Use it to create your own futures (`async_manager.loop.create_future()`) or to schedule callbacks from other threads (`async_manager.loop.call_soon_threadsafe(...)`).
 
 ### Methods
 
-#### `run_task`
+#### `submit`
 
 ```python
-AsyncManager.run_task(coro: Coroutine) -> Future
+async_manager.submit(coro: Coroutine, *, owner: Optional[str] = None) -> concurrent.futures.Future
 ```
 
-Schedules a coroutine to run on the background event loop and returns a `Future` representing it. Starts the background thread on first use. The task is tracked under the calling plugin's ID so it can be cancelled later via [`cancel_all_tasks`](#cancel_all_tasks) or [`cancel_all_for`](#cancel_all_for) — ZwyLib also cancels all of a plugin's tasks automatically when it's unloaded. Unhandled exceptions inside the coroutine are caught and logged rather than raised.
+Runs `coro` on the shared loop and returns a `concurrent.futures.Future` with its result. If the coroutine raises, the exception is logged and stored in the `Future` (`future.exception()`, or `future.result()` raises it). Starts the background thread on first use.
 
 **Parameters**
 * `coro` (`Coroutine`): The coroutine to run.
+* `owner` (`Optional[str]`, keyword): ID of the plugin the task belongs to. Found from the call stack if omitted.
+
+Requires ZwyLib **3.1.1** or newer.
 
 **Example**
 
 ```python
-async def fetch_and_log(peer_id: int):
-    msg = await Requests.get_message(peer_id, 1)
-    print(msg)
-
-async_manager.run_task(fetch_and_log(-12345))
+future = async_manager.submit(load_first_message(-1234567890))
+future.add_done_callback(lambda f: print("done:", f.exception()))
 ```
+
+Do not call `future.result()` on the UI thread: it blocks until the coroutine finishes.
 
 ---
 
 #### `cancel_all_tasks`
 
 ```python
-AsyncManager.cancel_all_tasks() -> None
+async_manager.cancel_all_tasks() -> None
 ```
 
-Cancels all currently running tasks belonging to the calling plugin. Shorthand for `cancel_all_for` with the plugin ID inferred from the call stack.
+Cancels all running tasks of the calling plugin.
 
 ---
 
 #### `cancel_all_for`
 
 ```python
-AsyncManager.cancel_all_for(plugin_id: str) -> None
+async_manager.cancel_all_for(plugin_id: str) -> None
 ```
 
-Cancels all currently running tasks belonging to the given plugin.
+Cancels all running tasks of the given plugin.
+
+---
+
+#### `call_java`
+
+```python
+async async_manager.call_java(java_method: Callable, *args, timeout: Optional[float] = None, **kwargs) -> tuple
+```
+
+Calls a Java method that reports its result through a callback object, and waits for that callback instead of the method's return value. One of `args` must be a marker made by [`as_callback`](#as_callback); the marked object is passed to `java_method` in its place. Returns the arguments the success callback was called with, always as a tuple.
 
 **Parameters**
-* `plugin_id` (`str`): ID of the plugin whose tasks should be cancelled.
+* `java_method` (`Callable`): The Java method to call.
+* `*args`, `**kwargs`: Arguments for `java_method`, one of them an `as_callback(...)` marker.
+* `timeout` (`Optional[float]`, keyword): Seconds to wait for the callback; `asyncio.TimeoutError` is raised after that.
+
+**Raises**
+* `Exception`: If the error callback was called (`"Java error: ..."` with its arguments), or if `java_method` itself raised.
+
+Requires ZwyLib **3.1.1** or newer.
 
 **Example**
 
 ```python
-async_manager.cancel_all_for(__id__)
+async def load_something():
+    marker = async_manager.as_callback(delegate, "onSuccess", "onError")
+    (result,) = await async_manager.call_java(some_object.loadAsync, marker, timeout=10)
+    return result
 ```
 
 ---
@@ -90,44 +111,29 @@ async_manager.cancel_all_for(__id__)
 #### `as_callback`
 
 ```python
-AsyncManager.as_callback(
-    callback_obj: Any,
-    success: str,
-    error: Optional[str] = None
-) -> _AsyncMarker
+async_manager.as_callback(callback_obj: Any, success: str, error: Optional[str] = None)
 ```
 
-Marks a Java object as the target of a callback-based API call, for use with [`wrap_java_call`](#wrap_java_call). ZwyLib will temporarily wrap `callback_obj`'s `success` (and optionally `error`) methods so that calling either resolves a `Future`, without losing the object's original behavior (the original methods are still invoked first).
+Marks a callback object (a Python class created with `dynamic_proxy`) for [`call_java`](#call_java). While the call is waiting, its `success` (and `error`) methods are wrapped: the original method still runs, then the wait ends. One object can be awaited by only one `call_java` at a time.
 
 **Parameters**
-* `callback_obj` (`Any`): The Java delegate/listener object that will receive the callback.
-* `success` (`str`): Name of the method on `callback_obj` that signals success.
-* `error` (`Optional[str]`, default `None`): Name of the method on `callback_obj` that signals failure, if any.
+* `callback_obj` (`Any`): The object that receives the callback.
+* `success` (`str`): Name of the method that reports success.
+* `error` (`Optional[str]`, default `None`): Name of the method that reports a failure.
+
+## `zwylib.safe_call`
+
+```python
+zwylib.safe_call(func: Optional[Callable], *args, default: Any = None, **kwargs) -> Any
+```
+
+Calls `func(*args, **kwargs)` and returns its result. If `func` raises, the error is logged and `default` is returned; if `func` is `None`, `default` is returned. If `func` returns a coroutine, it is started on the shared loop and the `Future` is returned.
+
+Requires ZwyLib **3.1.1** or newer.
 
 **Example**
 
 ```python
-marker = async_manager.as_callback(my_delegate, "onSuccess", "onError")
-```
-
----
-
-#### `wrap_java_call`
-
-```python
-AsyncManager.wrap_java_call(java_method: Callable, *args, **kwargs) -> Any
-```
-
-Coroutine that calls a Java method which reports its result through a callback object, and awaits that callback instead of the method's own (synchronous) return value. Exactly one of `args` should be a marker produced by [`as_callback`](#as_callback) — it's swapped in for the underlying Java object before the call.
-
-**Parameters**
-* `java_method` (`Callable`): The Java method to call.
-* `*args`, `**kwargs`: Arguments to pass to `java_method`. One positional argument should be an `as_callback(...)` marker.
-
-**Example**
-
-```python
-async def pick_something():
-    marker = async_manager.as_callback(delegate, "onSuccess", "onError")
-    return await async_manager.wrap_java_call(some_activity.doSomethingAsync, marker)
+count = safe_call(int, text, default=0)
+safe_call(self.on_done, result)
 ```

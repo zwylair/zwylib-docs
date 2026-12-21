@@ -1,0 +1,73 @@
+# Migrating to 3.x
+
+ZwyLib 3.x renamed and reorganized much of its API. The old names still work: each one writes a single warning to the log per plugin (`... uses deprecated ...`) and calls the new API. They will be **removed in ZwyLib 4.0.0**, so move your plugin to the new names when you next update it, and raise `REQUIRED_ZWYLIB_VERSION` to the version the new names need.
+
+To find what your plugin still uses, run it and search the log for `deprecated`.
+
+## Old and New Names
+
+| Old (removed in 4.0.0) | New | Since |
+| --- | --- | --- |
+| `is_zwylib_version_sufficient(name, version, notify)` | [`check_zwylib_version(version)`](/utilities#zwylibcheck_zwylib_version) and [`show_zwylib_update_bulletin(name, version)`](/utilities#zwylibshow_zwylib_update_bulletin) | 3.1.1 |
+| `HookUtils.hook`, `hook_before`, `hook_after`, `hook_replace`, `unhook` | [`Hooks.*`](/hooks#zwylibhooks) (same names) | 3.1.1 |
+| `HookUtils.find_method_by_args_count`, `find_method_by_args`, `find_max_args_method`, `get_private_field` | [`Reflection.*`](/hooks#zwylibreflection) (same names) | 3.1.1 |
+| `hook_max_args_method(clazz, name, hook)` | `Hooks.hook(__id__, Reflection.find_max_args_method(clazz, name), hook)` | 3.1.1 |
+| `PluginUtils.get_plugin`, `get_plugin_instance`, `get_plugins`, `get_plugins_hashmap`, `get_plugin_path`, `is_plugin_loaded_or_loading`, `get_engines`, `get_python_engine`, `get_engine_key_for_file`, `get_plugin_engine_key` | [`PluginRegistry.*`](/plugins#zwylibpluginregistry) (same names) | 3.1.1 |
+| `PluginUtils.install_plugin`, `reload_plugin`, `async_download_and_install_plugin` | [`PluginInstaller.*`](/plugins#zwylibplugininstaller) (same names) | 3.1.1 |
+| `UI.PopupMenuItem`, `UI.PopupMenuBuilder`, `UI.AlertButton`, `UI.AlertDialog`, `UI.StringInputDialog`, `UI.SelectorDialog`, `UI.BottomSheet` | [`zwylib.PopupMenuItem`](/ui) and the rest, imported from `zwylib` directly | 3.1.1 |
+| `BottomSheet.dissmissed` | [`BottomSheet.dismissed`](/ui#dismissed-bool) | 3.1.1 |
+| `for_plugin(plugin_id)` | [`plugin_context(plugin_id)`](/plugin-context) | 3.2.1 |
+| `async_manager.run_task(coro)` | [`async_manager.submit(coro)`](/async#submit); the coroutine's exception is now stored in the returned `Future` instead of being swallowed | 3.1.1 |
+| `async_manager.wrap_java_call(method, *args)` | [`async_manager.call_java(method, *args)`](/async#call_java); always returns a tuple | 3.1.1 |
+| `safe_func_call(func, [args])` | [`safe_call(func, *args)`](/async#zwylibsafe_call) | 3.1.1 |
+| `SingletonMeta` | A module-level instance of your class | 3.1.1 |
+| `list_to_arraylist(list)` | [`iterable_to_arraylist(iterable)`](/utilities#zwylibiterable_to_arraylist) | 3.1.1 |
+| `L.plural(key, number)` | [`L.pluralize(number, key)`](/localization#pluralize) (note the order) | 3.1.1 |
+| `Requests.reload_admins`, `change_slowmode`, `ban`, `unban`, `get_chat_participant` | [`ChatAdmin.*`](/requests#zwylibchatadmin) (same names and arguments) | 3.1.1 |
+| `add_autoupdater_task(plugin_id, channel_id, message_id)` | [`add_autoupdater_task(channel_id, message_id, plugin_id=...)`](/autoupdater#zwylibadd_autoupdater_task), or [`PluginContext.add_autoupdater_task`](/plugin-context#add_autoupdater_task) | 3.1.1 |
+| `MissingRequiredArguments` | [`MissingRequiredArgumentsError`](/commands#errors) (no warning: the old name is an alias) | 3.1.1 |
+| `zwylib._InternalCmdUtils.*` | [`Dispatcher`](/commands#zwylibdispatcher) methods | 3.1.1 |
+| `zwylib._X` (names with a leading underscore: `_Command`, `_logger`, `_autoupdater`, ...) | The public API on these pages. Internal names are not part of the API and may change in any version | 3.1.1 |
+
+## Version Check
+
+The old version check:
+
+```python
+if (
+        not hasattr(zwylib, "is_zwylib_version_sufficient")
+        or not zwylib.is_zwylib_version_sufficient(__name__, REQUIRED_ZWYLIB_VERSION, notify=False)
+):
+    raise Exception("!!!")
+```
+
+becomes:
+
+```python
+if not hasattr(zwylib, "check_zwylib_version") or not zwylib.check_zwylib_version(REQUIRED_ZWYLIB_VERSION):
+    raise Exception("!!!")
+```
+
+The full template is on the [Introduction](/#using-zwylib-in-a-plugin) page.
+
+## Hooks
+
+```python
+# 2.x
+from zwylib import HookUtils
+
+method = HookUtils.find_method_by_args_count(ChatActivity, "didPressMessageUrl", 4)
+HookUtils.hook_before(method, on_press)
+
+# 3.x
+from zwylib import Hooks, Reflection
+
+method = Reflection.find_method_by_args_count(ChatActivity, "didPressMessageUrl", 4)
+Hooks.hook_before(method, on_press)
+```
+
+## Other Changes to Know About
+
+* **Installation.** ZwyLib is an Elyx plugin (`.elyx`) since 3.0.0 and needs exteraGram 12.10.6 or newer. `import zwylib` works in single-file plugins as before.
+* **Cache files** are stored per plugin in the app's internal storage since 3.1.1; old files move there by themselves. See [Cache Files](/cachefiles).
+* **Auto-updates** install only newer versions, check the app and ZwyLib requirements first (3.0.0 and later), and since 3.2.1 require a [signature](/update-signing): without `__update_pubkey__` and signed releases, a third-party plugin is no longer auto-updated.
