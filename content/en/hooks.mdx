@@ -25,7 +25,7 @@ class MyPlugin(BasePlugin):
             Hooks.hook_before(method, on_did_press_url)
 ```
 
-The owner of a hook is your plugin: `Hooks` finds it from the call stack. To set it explicitly, pass `owner=__id__`, or use the same methods of [`PluginContext`](/plugin-context#hooks).
+The owner of a hook is your plugin: `Hooks` finds it from the call stack. To set it explicitly, pass `owner=__id__`, or use the same methods of [`PluginContext`](/en/plugin-context#hooks).
 
 ## `zwylib.Hooks`
 
@@ -41,7 +41,7 @@ Hooks.hook_replace(member: Member, callback: (MethodHookParam) -> Any, **kwargs)
 
 Hook `member` to run `callback` before the original method, after it, or instead of it. `callback` receives the Xposed `MethodHookParam` (`param.thisObject`, `param.args`, `param.getResult()`, `param.setResult(...)`). For `hook_replace`, the value returned by `callback` becomes the method's result.
 
-An exception raised in `callback` is logged and does not reach the hooked method. If `callback` returns a coroutine, it is run on ZwyLib's [event loop](/async).
+An exception raised in `callback` is logged and does not reach the hooked method. If `callback` returns a coroutine, it is run on ZwyLib's [event loop](/en/async).
 
 Returns the `Unhook` object, or `None` if the hook was not installed: `member` or `callback` is wrong (a warning is logged), the owner plugin is not found or is not active.
 
@@ -163,11 +163,11 @@ Finds the overload of `method_name` with the most parameters. Useful when a meth
 Reflection.get_private_field(obj: JObject, field_name: str) -> Optional[Any]
 ```
 
-Reads a private field of a Java object, searching superclasses too. The same function as `hook_utils.get_private_field` of the client SDK. To read and write several private fields or call private methods, [mirrors](/mirrors) are more convenient.
+Reads a private field of a Java object, searching superclasses too. The same function as `hook_utils.get_private_field` of the client SDK. To read and write several private fields or call private methods, [mirrors](/en/mirrors) are more convenient.
 
 ## Decorator Hooks
 
-Hooks can also be declared with decorators of [`PluginContext`](/plugin-context#decorator-hooks) and installed with one call. The callback receives a `HookCall` instead of the raw `MethodHookParam`, and the target can be given as a `(class name, method name)` tuple or a [mirror](/mirrors) method, without looking the method up first.
+Hooks can also be declared with decorators of [`PluginContext`](/en/plugin-context#decorator-hooks) and installed with one call. The callback receives a `HookCall` instead of the raw `MethodHookParam`, and the target can be given as a `(class name, method name)` tuple or a [mirror](/en/mirrors) method, without looking the method up first.
 
 ```python
 # ... metadata and zwylib import ...
@@ -190,4 +190,4 @@ class MyPlugin(BasePlugin):
         ctx.install_hooks()
 ```
 
-See [Plugin Context](/plugin-context#decorator-hooks) for `before`, `after`, `replace`, `on_init`, `scope` and the `HookCall` object.
+See [Plugin Context](/en/plugin-context#decorator-hooks) for `before`, `after`, `replace`, `on_init`, `scope` and the `HookCall` object.

@@ -5,7 +5,7 @@ ZwyLib can keep your plugin up to date from a post in a public channel: it check
 ## Getting Started
 
 1. Publish the plugin file (`.plugin` or `.elyx`) as a post in a public channel.
-2. [Sign](/update-signing) every release you publish there, and declare your public key in the plugin.
+2. [Sign](/en/update-signing) every release you publish there, and declare your public key in the plugin.
 3. Register the post in the plugin:
 
 ```python
@@ -28,7 +28,7 @@ For each registered plugin, ZwyLib:
 1. Skips the check if the plugin is disabled, if the user turned off auto-updates for it, or if the installed version is a pre-release (for example `1.2.0b1`): test builds are never replaced automatically.
 2. Loads the post. If it hasn't been edited since the last check, nothing else happens.
 3. Downloads the attached file and reads its ID and version (`__id__` and `__version__` of a `.plugin`, `id` and `version` of an Elyx `metainfo.yml`). A file of another plugin, or a version that is not newer than the installed one, is skipped. Versions are compared by [PEP 440](https://peps.python.org/pep-0440/).
-4. Checks the [signature](/update-signing). A file without a valid signature is not installed, and the user sees why.
+4. Checks the [signature](/en/update-signing). A file without a valid signature is not installed, and the user sees why.
 5. Checks the requirements of the new version (below). If one is not met, the update waits and is installed as soon as it is.
 6. Installs the update, or adds it to the list of updates to confirm if the user chose to be asked before installing.
 
@@ -75,14 +75,14 @@ __changelog__ = {
 zwylib.add_autoupdater_task(channel_id: int, message_id: int, *, plugin_id: Optional[str] = None) -> None
 ```
 
-Registers the post with your plugin's file. [`PluginContext.add_autoupdater_task`](/plugin-context#add_autoupdater_task) does the same with `plugin_id` set. The task is removed when the plugin is unloaded, so register it in `on_plugin_load`.
+Registers the post with your plugin's file. [`PluginContext.add_autoupdater_task`](/en/plugin-context#add_autoupdater_task) does the same with `plugin_id` set. The task is removed when the plugin is unloaded, so register it in `on_plugin_load`.
 
 **Parameters**
 * `channel_id` (`int`): ID of the public channel, positive, as shown in the app (for `t.me/c/1234567890/11`, `1234567890`).
 * `message_id` (`int`): ID of the post.
 * `plugin_id` (`Optional[str]`, keyword): ID of the plugin. Found from the call stack if omitted.
 
-Both IDs must be non-zero integers; otherwise the task is not added and an error is logged. The keyword form requires ZwyLib **3.1.1** or newer; the old `add_autoupdater_task(plugin_id, channel_id, message_id)` is listed in [Migrating to 3.x](/migration).
+Both IDs must be non-zero integers; otherwise the task is not added and an error is logged. The keyword form requires ZwyLib **3.1.1** or newer; the old `add_autoupdater_task(plugin_id, channel_id, message_id)` is listed in [Migrating to 3.x](/en/migration).
 
 ## `zwylib.remove_autoupdater_task`
 

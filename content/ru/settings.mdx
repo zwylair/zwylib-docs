@@ -1,0 +1,253 @@
+# Настройки
+
+ZwyLib объявляет постоянные настройки для каждого плагина и связывает их с компонентами экрана настроек exteraGram (`Input`, `Selector`, `Switch`), так что связывать хранение с интерфейсом вручную не нужно.
+
+## Начало работы
+
+Объявите каждую настройку один раз как `SettingEntry`, а затем привяжите её к компоненту в `create_settings`:
+
+```python
+# ... метаданные и импорт zwylib ...
+
+ctx = zwylib.plugin_context(__id__)
+greeting = ctx.setting("greeting", "Hello!", icon="msg_edit")
+notify = ctx.setting("notify", True, icon="msg_notifications")
+
+
+class MyPlugin(BasePlugin):
+    def create_settings(self):
+        return [
+            greeting.as_input(text="Greeting text"),
+            notify.as_switch(text="Show notifications"),
+        ]
+```
+
+Читать и записывать настройки можно в любом месте плагина:
+
+```python
+current = greeting.get()
+greeting.set("Hi there!")
+```
+
+## `zwylib.SettingEntry`
+
+```python
+SettingEntry(key: str, default: Any, icon: Optional[str] = None, *, owner: Optional[str] = None)
+```
+
+Одна именованная настройка плагина. [`PluginContext.setting`](/ru/plugin-context#setting) создаёт её с уже заданным `owner`.
+
+**Аргументы конструктора**
+* `key` (`str`): ключ настройки, уникальный в пределах плагина.
+* `default` (`Any`): значение, которое возвращается, пока настройка не задана.
+* `icon` (`Optional[str]`): имя drawable-ресурса для привязанного компонента.
+* `owner` (`Optional[str]`, именованный): ID плагина, которому принадлежит настройка. Если не указан, определяется по стеку вызовов, поэтому без него создавайте настройки на уровне модуля плагина. Требуется ZwyLib **3.1.1** или новее.
+
+### Методы
+
+#### `get`
+
+```python
+SettingEntry.get() -> Any
+```
+
+Возвращает текущее значение или `default`.
+
+---
+
+#### `safe_get`
+
+```python
+SettingEntry.safe_get(factory: (Any) -> T, bulletin_text: Optional[str] = None, log_text: Optional[str] = None) -> T
+```
+
+Читает настройку и преобразует её через `factory` (`int`, `float`, ваш собственный парсер). Если чтение или преобразование не удалось, ошибка пишется в лог и возвращается `factory(default)`.
+
+**Параметры**
+* `factory` (`(Any) -> T`): преобразует сохранённое значение.
+* `bulletin_text` (`Optional[str]`): текст бюллетеня об ошибке; показывается один раз для каждой настройки до перезапуска приложения.
+* `log_text` (`Optional[str]`): сообщение для лога вместо стандартного.
+
+**Пример**
+
+```python
+timeout = ctx.setting("timeout", "600")
+seconds = timeout.safe_get(int, bulletin_text="Invalid timeout, using the default")
+```
+
+---
+
+#### `set`
+
+```python
+SettingEntry.set(value: Any) -> None
+```
+
+Сохраняет новое значение и перестраивает экран настроек плагина.
+
+---
+
+#### `as_input`, `as_selector`, `as_switch`
+
+```python
+SettingEntry.as_input(**kwargs) -> Input
+SettingEntry.as_selector(**kwargs) -> Selector
+SettingEntry.as_switch(**kwargs) -> Switch
+```
+
+Создают компонент [`ui.settings`](https://plugins.exteragram.app/docs/settings-components), привязанный к настройке: `key`, `default` и `icon` (если задан) подставляются сами. Остальные аргументы (`text`, `subtext`, `items`, `on_change`, ...) передаются компоненту. Исключение в `on_change` пишется в лог и не доходит до экрана настроек.
+
+**Пример**
+
+```python
+theme = ctx.setting("theme", 0)
+
+theme.as_selector(text="Theme", items=["Light", "Dark", "System"])
+```
+
+## `zwylib.SettingsManager`
+
+Прямой доступ к хранилищу настроек по ключу — для ключей, которые вы не объявляете как `SettingEntry` (например, сгенерированных). У [`PluginContext`](/ru/plugin-context#get_setting-set_setting) есть те же методы без аргумента `plugin_id`.
+
+### Методы
+
+#### `get`
+
+```python
+SettingsManager.get(plugin_id: str, item: str | SettingEntry, default: Any = None) -> Any
+```
+
+Читает настройку. Для `SettingEntry` используется его собственное значение по умолчанию, а `default` игнорируется.
+
+---
+
+#### `set`
+
+```python
+SettingsManager.set(plugin_id: str, item: str | SettingEntry, value: Any, reload_settings: bool = True) -> None
+```
+
+Записывает настройку и перестраивает экран настроек плагина, если `reload_settings` не `False`.
+
+---
+
+#### `reload`
+
+```python
+SettingsManager.reload(plugin_id: Optional[str] = None) -> None
+```
+
+Перестраивает экран настроек плагина. Если `plugin_id` не указан, он определяется по стеку вызовов.
+
+---
+
+#### `remove_setting`
+
+```python
+SettingsManager.remove_setting(key: str, plugin_id: Optional[str] = None) -> None
+```
+
+Удаляет сохранённое значение, и настройка возвращается к значению по умолчанию.
+
+**Пример**
+
+```python
+SettingsManager.set(__id__, f"chat_{chat_id}_muted", True, reload_settings=False)
+SettingsManager.remove_setting("legacy_flag", __id__)
+```
+
+## Раскрывающиеся переключатели
+
+Раскрывающийся переключатель — это один переключатель «выбрать всё» для группы булевых настроек, который раскрывается в список флажков, по одному на опцию. ZwyLib хранит его состояние (раскрыт или нет) и считает отмеченные опции (`2/3`).
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from zwylib import ExpandableOption
+
+ctx = zwylib.plugin_context(__id__)
+features = {
+    "camera": "Camera integration",
+    "sync": "Cloud sync",
+    "updates": "Background updates",
+}
+
+
+def on_feature_toggled(feature: str, enabled: bool):
+    print(feature, "enabled" if enabled else "disabled")
+
+
+options = [
+    ExpandableOption(
+        text=label,
+        settings_entry=ctx.setting(f"feature_{key}", True),
+        on_toggle=lambda enabled, key=key: on_feature_toggled(key, enabled),
+    )
+    for key, label in features.items()
+]
+
+
+class MyPlugin(BasePlugin):
+    def create_settings(self):
+        return [
+            *ctx.expandable_switch("Extra features", options),
+        ]
+```
+
+Если группу не удалось построить, вместо неё показывается строка с ошибкой, а ошибка пишется в лог, так что остальной экран настроек всё равно открывается.
+
+## `zwylib.ExpandableOption`
+
+```python
+@dataclass
+class ExpandableOption:
+    text: str
+    settings_entry: SettingEntry
+    on_toggle: Optional[(bool) -> None] = None
+```
+
+Один флажок раскрывающегося переключателя.
+
+**Поля**
+* `text` (`str`): подпись флажка.
+* `settings_entry` (`SettingEntry`): булева настройка, которую он показывает и меняет.
+* `on_toggle` (`Optional[(bool) -> None]`): вызывается с новым значением, когда опция меняется — её флажком или главным переключателем.
+
+### Методы
+
+#### `toggle`
+
+```python
+ExpandableOption.toggle() -> None
+```
+
+Инвертирует значение, вызывает `on_toggle` и перестраивает экран настроек.
+
+---
+
+#### `set_value`
+
+```python
+ExpandableOption.set_value(value: bool) -> None
+```
+
+Задаёт значение, вызывает `on_toggle` и перестраивает экран настроек.
+
+## `zwylib.ExpandableSwitchManager`
+
+### Методы
+
+#### `generate`
+
+```python
+ExpandableSwitchManager.generate(main_switch_text: str, connected_options: List[ExpandableOption], *, owner: Optional[str] = None) -> List[Custom]
+```
+
+Возвращает элементы настроек для группы: добавьте их в список, который возвращает `create_settings`. Пока плагин загружен, состояние группы хранится по `main_switch_text`, поэтому не меняйте этот текст между вызовами.
+
+**Параметры**
+* `main_switch_text` (`str`): подпись главного переключателя.
+* `connected_options` (`List[ExpandableOption]`): опции группы.
+* `owner` (`Optional[str]`, именованный): ID вашего плагина. Если не указан, определяется по стеку вызовов. Требуется ZwyLib **3.1.1** или новее.
+
+[`PluginContext.expandable_switch`](/ru/plugin-context#expandable_switch) вызывает его с уже заданным `owner`.

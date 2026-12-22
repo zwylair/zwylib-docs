@@ -79,23 +79,23 @@ class MyPlugin(BasePlugin):
 * Import from `zwylib` only the names your plugin uses, and assign a `RecursiveMock()` to each of them in the `except` branch, so the module still loads when ZwyLib is missing.
 * Set `REQUIRED_ZWYLIB_VERSION` to the newest version among the features you use. Pages mark features added in 3.x with the version they need.
 
-After that, the simplest entry point is [`zwylib.plugin_context(__id__)`](/plugin-context).
+After that, the simplest entry point is [`zwylib.plugin_context(__id__)`](/en/plugin-context).
 
 ## What's Inside
 
-* [Plugin Context](/plugin-context) — one object bound to your plugin with access to most of the features below.
-* [Hooks](/hooks) — hooking Java methods, finding methods by reflection, decorator hooks.
-* [Mirrors](/mirrors) — reading and writing private Java fields and calling private methods as plain attributes.
-* [Command System](/commands) — chat commands with typed arguments, subcommands and error handlers.
-* [Requests](/requests) — coroutine-based wrappers around Telegram API requests and chat administration.
-* [Settings](/settings) — persistent settings bound to settings-screen components, expandable switches.
-* [UI](/ui) — popup menus, alert, input and selector dialogs, progress bottom sheets, chat pickers.
-* [Async](/async) — a shared background event loop for coroutines.
-* [Cache Files](/cachefiles) — binary and JSON files in your plugin's storage.
-* [Localization](/localization) — multi-language string tables with pluralization.
-* [Logging and Notifications](/logging-and-notifications) — prefixed loggers and bulletins.
-* [Plugin Management](/plugins) — looking up, installing and reloading plugins.
-* [Auto-update](/autoupdater) — let ZwyLib keep your plugin up to date.
-* [Update Signing](/update-signing) — sign your releases so ZwyLib accepts them as updates.
-* [Utilities](/utilities) — version checks and small helpers.
-* [Migrating to 3.x](/migration) — old names and what replaces them.
+* [Plugin Context](/en/plugin-context) — one object bound to your plugin with access to most of the features below.
+* [Hooks](/en/hooks) — hooking Java methods, finding methods by reflection, decorator hooks.
+* [Mirrors](/en/mirrors) — reading and writing private Java fields and calling private methods as plain attributes.
+* [Command System](/en/commands) — chat commands with typed arguments, subcommands and error handlers.
+* [Requests](/en/requests) — coroutine-based wrappers around Telegram API requests and chat administration.
+* [Settings](/en/settings) — persistent settings bound to settings-screen components, expandable switches.
+* [UI](/en/ui) — popup menus, alert, input and selector dialogs, progress bottom sheets, chat pickers.
+* [Async](/en/async) — a shared background event loop for coroutines.
+* [Cache Files](/en/cachefiles) — binary and JSON files in your plugin's storage.
+* [Localization](/en/localization) — multi-language string tables with pluralization.
+* [Logging and Notifications](/en/logging-and-notifications) — prefixed loggers and bulletins.
+* [Plugin Management](/en/plugins) — looking up, installing and reloading plugins.
+* [Auto-update](/en/autoupdater) — let ZwyLib keep your plugin up to date.
+* [Update Signing](/en/update-signing) — sign your releases so ZwyLib accepts them as updates.
+* [Utilities](/en/utilities) — version checks and small helpers.
+* [Migrating to 3.x](/en/migration) — old names and what replaces them.

@@ -40,7 +40,7 @@ The base class of mirrors. `java` is the Java class the mirror describes: a full
 
 A mirror instance wraps one Java object (`obj`). Attributes declared with [`field`](#zwylibfield) and [`method`](#zwylibmethod) go through reflection; any other attribute is read from and written to the wrapped object, so its public methods and fields stay available. Two mirrors of the same object are equal. Passing a mirror where a Java object is expected by ZwyLib (another mirror, a field value, a method argument) unwraps it.
 
-A mirror can be a hook target: hooks of [`PluginContext`](/plugin-context#decorator-hooks) accept a mirror `method` or a `(MirrorClass, "methodName")` tuple, and then `call.this` is already wrapped in the mirror.
+A mirror can be a hook target: hooks of [`PluginContext`](/en/plugin-context#decorator-hooks) accept a mirror `method` or a `(MirrorClass, "methodName")` tuple, and then `call.this` is already wrapped in the mirror.
 
 ```python
 ctx = zwylib.plugin_context(__id__)

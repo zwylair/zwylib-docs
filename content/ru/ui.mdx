@@ -1,0 +1,306 @@
+# UI
+
+Готовые элементы интерфейса: всплывающие меню, диалоги с сообщением, диалоги ввода текста и выбора, шторка с прогрессом и окна выбора чата. Их можно вызывать из любого потока: работа с интерфейсом сама переносится в UI-поток.
+
+Импортируйте эти классы прямо из `zwylib` (`from zwylib import AlertDialog`); для этого нужна ZwyLib **3.1.1** или новее.
+
+## `zwylib.PopupMenuBuilder`
+
+```python
+PopupMenuBuilder(view: View)
+```
+
+Собирает всплывающее меню, привязанное к `view`.
+
+### Методы
+
+#### `add_item`
+
+```python
+PopupMenuBuilder.add_item(item: PopupMenuItem) -> None
+```
+
+Добавляет пункт в меню.
+
+---
+
+#### `show`
+
+```python
+PopupMenuBuilder.show() -> None
+```
+
+Показывает меню поверх текущего экрана.
+
+**Пример**
+
+```python
+from zwylib import PopupMenuBuilder, PopupMenuItem
+
+menu = PopupMenuBuilder(anchor_view)
+menu.add_item(PopupMenuItem("Copy", lambda: print("copy"), "msg_copy"))
+menu.add_item(PopupMenuItem("Delete", lambda: print("delete"), "msg_delete", is_red=True))
+menu.show()
+```
+
+## `zwylib.PopupMenuItem`
+
+```python
+@dataclass
+class PopupMenuItem:
+    text: str
+    on_click: () -> None
+    icon: str
+    is_red: bool = False
+```
+
+Пункт всплывающего меню. `icon` — имя drawable-ресурса, например `"msg_copy"`; `is_red` красит пункт в красный.
+
+## `zwylib.AlertDialog`
+
+```python
+AlertDialog(title: str, text: str, buttons: List[AlertButton])
+```
+
+Простой диалог с заголовком, сообщением и не более чем тремя кнопками. Закрывается нажатием за его пределами.
+
+### Методы
+
+#### `show`
+
+```python
+AlertDialog.show() -> None
+```
+
+Показывает диалог. Ничего не делает, если он уже открыт.
+
+---
+
+#### `dismiss`
+
+```python
+AlertDialog.dismiss() -> None
+```
+
+Закрывает диалог, если он открыт.
+
+**Пример**
+
+```python
+from zwylib import AlertDialog, AlertButton
+from ui.alert import AlertDialogBuilder
+
+AlertDialog("Reset settings?", "This can't be undone.", [
+    AlertButton("Reset", lambda builder, which: reset_settings(), red=True),
+    AlertButton("Cancel", type=AlertDialogBuilder.BUTTON_NEGATIVE),
+]).show()
+```
+
+## `zwylib.AlertButton`
+
+```python
+@dataclass
+class AlertButton:
+    text: str
+    on_click: Optional[(AlertDialogBuilder, int) -> None] = None
+    type: int = AlertDialogBuilder.BUTTON_POSITIVE
+    red: bool = False
+```
+
+Кнопка `AlertDialog`. `type` — одно из значений `AlertDialogBuilder.BUTTON_POSITIVE`, `BUTTON_NEGATIVE` или `BUTTON_NEUTRAL` (из `ui.alert`), по одной кнопке на тип. После `on_click` кнопка закрывает диалог.
+
+## `zwylib.StringInputDialog`
+
+### Методы
+
+#### `show`
+
+```python
+async StringInputDialog.show(title: str, initial_text: str = "", hint: str = "") -> Optional[str]
+```
+
+Показывает диалог с текстовым полем и ждёт ответа пользователя. Возвращает введённый текст или `None`, если диалог отменили.
+
+**Пример**
+
+```python
+from zwylib import StringInputDialog, async_manager
+
+async def rename():
+    name = await StringInputDialog.show("New name", initial_text="Untitled", hint="Name")
+    if name is not None:
+        print("Renamed to", name)
+
+async_manager.submit(rename())
+```
+
+## `zwylib.SelectorDialog`
+
+### Методы
+
+#### `show`
+
+```python
+async SelectorDialog.show(title: str, items: List[str], current_index: int = -1) -> Optional[int]
+```
+
+Показывает список радиокнопок и ждёт ответа пользователя. Возвращает индекс выбранного пункта или `None`, если диалог отменили. `current_index` отмечает пункт, выбранный сейчас.
+
+**Пример**
+
+```python
+async def choose_theme():
+    index = await SelectorDialog.show("Theme", ["Light", "Dark", "System"], current_index=2)
+    if index is not None:
+        theme.set(index)
+```
+
+## `zwylib.BottomSheet`
+
+```python
+BottomSheet(
+    title: str,
+    description: Optional[str],
+    sticker: str,
+    worker: (BottomSheet) -> None,
+    on_finish: Optional[(BottomSheet) -> None] = None,
+    on_dismiss: Optional[(BottomSheet) -> None] = None
+)
+```
+
+Шторка со стикером, заголовком, полосой прогресса и строкой статуса — чтобы показывать ход долгой задачи. Пользователь не может её закрыть: она закрывается, когда задача вызывает [`finish`](#finish).
+
+**Аргументы конструктора**
+* `title` (`str`): заголовок шторки.
+* `description` (`Optional[str]`): строка статуса под полосой прогресса.
+* `sticker` (`str`): стикер в виде `"<sticker set short name>/<index>"`.
+* `worker` (`(BottomSheet) -> None`): сама задача. Получает шторку и сообщает о прогрессе через `update_status`. Может быть корутинной функцией.
+* `on_finish` (`Optional[(BottomSheet) -> None]`): вызывается из `finish`.
+* `on_dismiss` (`Optional[(BottomSheet) -> None]`): вызывается при любом закрытии шторки.
+
+### Свойства
+
+#### `dismissed: bool`
+
+`True`, когда шторка уже закрыта.
+
+### Методы
+
+#### `show`
+
+```python
+BottomSheet.show() -> None
+```
+
+Показывает шторку.
+
+---
+
+#### `start_worker`
+
+```python
+BottomSheet.start_worker() -> None
+```
+
+Вызывает `worker` со шторкой. Обычная функция выполняется сразу в вызывающем потоке, поэтому для долгой работы вызывайте `start_worker` из фонового потока; корутинная функция выполняется в [цикле событий](/ru/async) ZwyLib.
+
+---
+
+#### `update_status`
+
+```python
+BottomSheet.update_status(progress: float, text: str) -> None
+```
+
+Задаёт прогресс (от `0.0` до `1.0`) и строку статуса.
+
+---
+
+#### `finish`
+
+```python
+BottomSheet.finish() -> None
+```
+
+Вызывает `on_finish`, затем закрывает шторку (и вызывается `on_dismiss`).
+
+**Пример**
+
+```python
+import asyncio
+from zwylib import BottomSheet
+
+async def download(sheet: BottomSheet):
+    for step in range(1, 11):
+        await asyncio.sleep(0.3)
+        sheet.update_status(step / 10, f"Downloading {step * 10}%")
+    sheet.finish()
+
+sheet = BottomSheet("Downloading", "Starting...", "UtyaDuck/1", download)
+sheet.show()
+sheet.start_worker()
+```
+
+## `zwylib.DialogPicker`
+
+Экраны выбора чатов. Оба метода нужно ожидать (`await`) внутри корутины; если пользователь закроет экран, ничего не выбрав, они выбрасывают `Exception`. Те же окна выбора есть в [`PluginContext`](/ru/plugin-context#выбор-чатов), только без аргумента `owner`.
+
+### Методы
+
+#### `pick_dialogs`
+
+```python
+async DialogPicker.pick_dialogs(pre_picked: Optional[List[int]] = None, chats_only: bool = False, *, owner: Optional[str] = None) -> PickedDialogs
+```
+
+Позволяет выбрать несколько пользователей и чатов.
+
+**Параметры**
+* `pre_picked` (`Optional[List[int]]`): ID чатов (положительные), которые показываются уже выбранными.
+* `chats_only` (`bool`, по умолчанию `False`): скрыть пользователей из списка.
+* `owner` (`Optional[str]`, именованный): ID вашего плагина. Если не указан, определяется по стеку вызовов.
+
+---
+
+#### `pick_chat`
+
+```python
+async DialogPicker.pick_chat(groups: bool = True, channels: bool = True, topics: bool = False, *, owner: Optional[str] = None) -> TopicKey
+```
+
+Позволяет пользователю выбрать одну группу или канал.
+
+**Параметры**
+* `groups` (`bool`, по умолчанию `True`): показывать группы.
+* `channels` (`bool`, по умолчанию `True`): показывать каналы.
+* `topics` (`bool`, по умолчанию `False`): разрешить выбор темы форума.
+* `owner` (`Optional[str]`, именованный): ID вашего плагина. Если не указан, определяется по стеку вызовов.
+
+**Пример**
+
+```python
+async def choose_chats():
+    try:
+        picked = await DialogPicker.pick_dialogs(chats_only=True)
+    except Exception:
+        return
+    print("Users:", picked.users, "chats:", picked.chats)
+```
+
+## `zwylib.PickedDialogs`
+
+```python
+@dataclass
+class PickedDialogs:
+    users: List[int]
+    chats: List[int]
+```
+
+Результат `pick_dialogs`: ID пользователей и ID чатов, все положительные.
+
+## Выбранный чат
+
+У результата `pick_chat` два поля:
+
+* `dialog_id` (`int`): ID выбранного чата, положительный.
+* `topic_id` (`int`): ID выбранной темы форума или `0`.

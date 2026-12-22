@@ -1,0 +1,127 @@
+# Логи и уведомления
+
+В ZwyLib есть два небольших помощника для вывода плагина: `build_log` создаёт логгер, который пишет в logcat, а `build_bulletin_helper` показывает бюллетени с именем плагина в начале.
+
+## `zwylib.build_log`
+
+```python
+zwylib.build_log(plugin_name: str, level: int = logging.NOTSET) -> logging.Logger
+```
+
+Создаёт стандартный `logging.Logger` с именем `plugin_name`, который пишет в logcat. В каждой строке есть уровень, имя логгера и вызывающая функция: `[ERROR] [MyPlugin] [on_plugin_load] ...`.
+
+Аргументы вызова логгера склеиваются через пробел вместо `%`-форматирования, Java-объекты выводятся как JSON (длинные значения обрезаются до 4000 символов). С `exc_info=True` трейсбэк выводится на следующих строках.
+
+**Аргументы**
+* `plugin_name` (`str`): имя логгера, которое выводится в каждой строке.
+* `level` (`int`, по умолчанию `logging.NOTSET`): минимальный уровень для записи. При `NOTSET` действует уровень корневого логгера.
+
+**Пример**
+
+```python
+import logging
+
+log = zwylib.build_log("MyPlugin", logging.DEBUG)
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        log.info("Loaded, chats:", 3)
+        # [INFO] [MyPlugin] [on_plugin_load] Loaded, chats: 3
+        try:
+            1 / 0
+        except ZeroDivisionError:
+            log.error("Failed to count:", exc_info=True)
+```
+
+## `zwylib.build_bulletin_helper`
+
+```python
+zwylib.build_bulletin_helper(prefix: Optional[str] = None) -> BulletinHelper
+```
+
+Создаёт помощник для бюллетеней, который добавляет `"<prefix>: "` в начало каждого сообщения (ничего не добавляет, если `prefix` пустой). Он расширяет [`ui.bulletin.BulletinHelper`](https://plugins.exteragram.app/docs/bulletin-helper) из SDK, так что остальные его методы тоже доступны.
+
+**Пример**
+
+```python
+bulletin = zwylib.build_bulletin_helper("MyPlugin")
+bulletin.show_success("Settings saved")
+# Shows: MyPlugin: Settings saved
+```
+
+### Методы
+
+#### `show_info`, `show_error`, `show_success`
+
+```python
+show_info(message: str, fragment: Optional[Any] = None) -> None
+show_error(message: str, fragment: Optional[Any] = None) -> None
+show_success(message: str, fragment: Optional[Any] = None) -> None
+```
+
+Показывают бюллетень с иконкой информации, ошибки или успеха. `fragment` — экран, на котором его показать; по умолчанию текущий.
+
+---
+
+#### `show_info_with_copy`, `show_error_with_copy`, `show_success_with_copy`
+
+```python
+show_info_with_copy(message: str, copy_text: str) -> None
+show_error_with_copy(message: str, copy_text: str) -> None
+show_success_with_copy(message: str, copy_text: str) -> None
+```
+
+Показывают бюллетень с кнопкой, которая копирует `copy_text` в буфер обмена.
+
+**Пример**
+
+```python
+try:
+    do_something()
+except Exception as e:
+    bulletin.show_error_with_copy("Something went wrong", zwylib.format_exc_from(e))
+```
+
+---
+
+#### `show_with_copy`
+
+```python
+show_with_copy(message: str, text_to_copy: str, icon_res_id: int) -> None
+```
+
+То же самое с любой иконкой, переданной как ID ресурса (`R.raw.*`).
+
+---
+
+#### `show_info_with_post_redirect`, `show_error_with_post_redirect`, `show_success_with_post_redirect`
+
+```python
+show_info_with_post_redirect(
+    message: str,
+    button_text: str,
+    peer_id: int,
+    message_id: int,
+    topic_id: int = 0,
+    peer_username: Optional[str] = None
+) -> None
+```
+
+Показывают бюллетень с кнопкой, которая открывает сообщение `message_id` в чате `peer_id` (ID диалога). Если приложение может ещё не знать этот чат, передайте его `peer_username`, чтобы сначала найти чат по имени (см. [`safe_open_message`](/ru/utilities#zwylibsafe_open_message)). Варианты для ошибки и успеха принимают те же аргументы.
+
+**Пример**
+
+```python
+bulletin.show_info_with_post_redirect("New version is out", "Open", -2521243181, 141, peer_username="zwyPlugins")
+```
+
+---
+
+#### `show_with_post_redirect`
+
+```python
+show_with_post_redirect(message: str, button_text: str, peer_id: int, message_id: int, topic_id: int = 0, peer_username: Optional[str] = None, icon_res_id: int = 0) -> None
+```
+
+То же самое с любой иконкой.

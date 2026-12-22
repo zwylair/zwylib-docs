@@ -1,0 +1,147 @@
+# Управление плагинами
+
+`zwylib.PluginRegistry` ищет установленные плагины и движки плагинов, а `zwylib.PluginInstaller` устанавливает и перезагружает плагины. Оба работают как с однофайловыми плагинами `.plugin`, так и с Elyx-плагинами (`.elyx`). Требуется ZwyLib **3.1.1** или новее.
+
+## `zwylib.PluginRegistry`
+
+### Методы
+
+#### `get_plugin`
+
+```python
+PluginRegistry.get_plugin(plugin_id: str) -> Optional[Plugin]
+```
+
+Возвращает Java-модель `Plugin` установленного плагина (имя, версия, включён ли он, ошибка) или `None`.
+
+**Пример**
+
+```python
+plugin = PluginRegistry.get_plugin("zwylib")
+if plugin is not None:
+    print(plugin.getName(), plugin.isEnabled())
+```
+
+---
+
+#### `get_plugins`
+
+```python
+PluginRegistry.get_plugins() -> Optional[Dict[str, Plugin]]
+```
+
+Возвращает все установленные плагины в виде `{plugin_id: Plugin}` или `None`, если список не удалось прочитать.
+
+**Пример**
+
+```python
+enabled = [plugin_id for plugin_id, plugin in (PluginRegistry.get_plugins() or {}).items() if plugin.isEnabled()]
+```
+
+---
+
+#### `get_plugin_instance`
+
+```python
+PluginRegistry.get_plugin_instance(plugin_id: str) -> Optional[BasePlugin]
+```
+
+Возвращает работающий объект `BasePlugin` загруженного однофайлового плагина (того, что запущен движком Python-плагинов) или `None`.
+
+---
+
+#### `get_plugin_path`
+
+```python
+PluginRegistry.get_plugin_path(plugin_id: str) -> str
+```
+
+Возвращает путь к исходнику плагина: главный файл Elyx-плагина (указанный в его `refmap.yml`) или `<plugins dir>/<plugin_id>.py` для однофайлового плагина. Существование файла не проверяется.
+
+---
+
+#### `is_plugin_loaded_or_loading`
+
+```python
+PluginRegistry.is_plugin_loaded_or_loading(plugin_id: str) -> bool
+```
+
+`True`, если плагин включён или включается прямо сейчас.
+
+---
+
+#### `get_engines`, `get_python_engine`
+
+```python
+PluginRegistry.get_engines() -> ConcurrentHashMap
+PluginRegistry.get_python_engine() -> PythonPluginsEngine
+```
+
+Возвращают движки плагинов клиента (`{engine_key: engine}`) и движок однофайловых Python-плагинов.
+
+---
+
+#### `get_plugin_engine_key`, `get_engine_key_for_file`
+
+```python
+PluginRegistry.get_plugin_engine_key(plugin_id: str) -> Optional[str]
+PluginRegistry.get_engine_key_for_file(file_path: str) -> Optional[str]
+```
+
+Возвращают ключ движка, который запускает установленный плагин, или движка, который принимает файл; `None`, если такого нет.
+
+## `zwylib.PluginInstaller`
+
+### Методы
+
+#### `install_plugin`
+
+```python
+async PluginInstaller.install_plugin(file_path: str, timeout: Optional[float] = 300) -> bool
+```
+
+Устанавливает (или обновляет) плагин из файла `.plugin` или `.elyx` через движок, который принимает этот файл. При успехе возвращает `True`; при ошибке или по истечении `timeout` секунд пишет причину в лог и возвращает `False`. Установка идёт в отдельном потоке, поэтому установленный плагин не привязан к жизненному циклу плагина, который её запустил.
+
+**Пример**
+
+```python
+async def install(path: str):
+    if await PluginInstaller.install_plugin(path):
+        bulletin.show_success("Installed")
+```
+
+---
+
+#### `async_download_and_install_plugin`
+
+```python
+async PluginInstaller.async_download_and_install_plugin(msg_obj: MessageObject, plugin_id: str, skip_media_download: bool = False, max_tries: int = 3) -> bool
+```
+
+Скачивает файл, прикреплённый к `msg_obj` (не более `max_tries` попыток), и устанавливает его как обновление `plugin_id`. Если плагин установлен не тем движком, который принимает файл, установка отклоняется. При успехе возвращает `True`.
+
+---
+
+#### `reload_plugin`
+
+```python
+PluginInstaller.reload_plugin(plugin_id: str) -> None
+```
+
+Выключает и снова включает плагин. Если плагин не установлен, ничего не делает и пишет предупреждение в лог.
+
+## `zwylib.ensure_media_downloaded`
+
+```python
+async zwylib.ensure_media_downloaded(msg_obj: MessageObject) -> bool
+```
+
+Проверяет, что фото или документ из `msg_obj` скачаны, и при необходимости скачивает их. Возвращает `True`, когда файл на диске, и `False`, если в сообщении нет медиа, скачивание не удалось или не завершилось за 10 минут.
+
+**Пример**
+
+```python
+async def save_attachment(msg_obj):
+    if await zwylib.ensure_media_downloaded(msg_obj):
+        print("Downloaded")
+```

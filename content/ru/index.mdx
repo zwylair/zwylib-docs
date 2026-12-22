@@ -1,0 +1,101 @@
+# Введение
+
+**ZwyLib** — библиотека плагинов для exteraGram. Она выросла из общего кода плагинов с [канала разработчика](https://t.me/zwyPlugins) и теперь доступна всем, кому пригодится.
+
+## Установка
+
+ZwyLib — Elyx-плагин: установите файл `.elyx` из [этого поста](https://t.me/zwyPlugins/141). Нужен exteraGram **12.10.6** или новее. После установки ZwyLib обновляется сам.
+
+Старая однофайловая сборка (`zwylib.plugin`, 2.x) устарела: вместо неё установите сборку `.elyx` из поста.
+
+## Использование ZwyLib в плагине
+
+Импортируйте `zwylib` и проверьте его версию сразу после метаданных плагина. Если ZwyLib не установлен или слишком старый, плагин ниже не падает: он показывает бюллетень с кнопкой установки и отключается.
+
+```python
+from base_plugin import BasePlugin
+from client_utils import run_on_queue, get_last_fragment
+from ui.bulletin import BulletinHelper
+
+from java import jclass
+
+__id__ = "my_plugin"
+__name__ = "MyPlugin"
+__description__ = "Does things.\n\n> Requires **[ZwyLib](https://t.me/zwyPlugins/141)** v3.2.1 or greater!"
+__version__ = "1.0.0"
+__author__ = "@me"
+__min_version__ = "12.10.6"
+
+REQUIRED_ZWYLIB_VERSION = "3.2.1"
+
+
+try:
+    import zwylib
+
+    if not hasattr(zwylib, "check_zwylib_version") or not zwylib.check_zwylib_version(REQUIRED_ZWYLIB_VERSION):
+        raise Exception("!!!")
+
+    from zwylib import Hooks, Reflection
+except Exception as _e:
+    class RecursiveMock:
+        def __call__(self, *args, **kwargs): return self
+        def __getattr__(self, _): return self
+        def __getitem__(self, _): return self
+        def __iter__(self): return iter([])
+        def __str__(self): return ""
+        def __repr__(self): return ""
+        def __bool__(self): return False
+        def __mro_entries__(self, bases): return ()
+
+    zwylib = RecursiveMock()
+    Hooks = RecursiveMock()
+    Reflection = RecursiveMock()
+
+    err_text = f"{__name__}: " + (
+        f"requires ZwyLib {REQUIRED_ZWYLIB_VERSION} or newer!" if "!!!" in str(_e)
+        else "ZwyLib is not installed!"
+    )
+
+    def force_stop():
+        BulletinHelper.show_with_button(
+            err_text, jclass("org.telegram.messenger.R").raw.error, "Install",
+            on_click=lambda: get_last_fragment().presentFragment(
+                jclass("org.telegram.ui.ChatActivity").of(-2521243181, 141)
+            )
+        )
+
+        plugin = jclass("com.exteragram.messenger.plugins.PluginsController").getInstance().plugins.get(__id__)
+        plugin.setError(jclass("java.lang.Exception")(err_text))
+        plugin.setEnabled(False)
+
+    run_on_queue(force_stop, delay=50)
+
+
+class MyPlugin(BasePlugin):
+    ...  # логика плагина
+```
+
+* `hasattr(zwylib, "check_zwylib_version")` направляет версии ZwyLib ниже 3.1.1 (в них этой функции нет) в ветку «слишком старый».
+* Импортируйте из `zwylib` только те имена, которые использует плагин, и в ветке `except` присвойте каждому из них `RecursiveMock()`, чтобы модуль загружался и без ZwyLib.
+* Укажите в `REQUIRED_ZWYLIB_VERSION` самую новую из версий, которые нужны используемым возможностям. На страницах документации у возможностей, добавленных в 3.x, указана нужная версия.
+
+Дальше проще всего начать с [`zwylib.plugin_context(__id__)`](/ru/plugin-context).
+
+## Что внутри
+
+* [Контекст плагина](/ru/plugin-context) — один объект, привязанный к плагину, с доступом почти ко всем возможностям ниже.
+* [Хуки](/ru/hooks) — хуки на Java-методы, поиск методов через рефлексию, хуки-декораторы.
+* [Зеркала](/ru/mirrors) — чтение и запись приватных Java-полей и вызов приватных методов как обычных атрибутов.
+* [Система команд](/ru/commands) — команды в чате с типизированными аргументами, подкомандами и обработчиками ошибок.
+* [Запросы](/ru/requests) — обёртки на корутинах над запросами Telegram API и администрированием чатов.
+* [Настройки](/ru/settings) — сохраняемые настройки, привязанные к элементам экрана настроек, раскрывающиеся переключатели.
+* [UI](/ru/ui) — всплывающие меню, диалоги с сообщением, вводом и выбором, шторки с прогрессом, выбор чатов.
+* [Async](/ru/async) — общий фоновый цикл событий для корутин.
+* [Файлы кэша](/ru/cachefiles) — бинарные и JSON-файлы в хранилище плагина.
+* [Локализация](/ru/localization) — многоязычные таблицы строк с формами множественного числа.
+* [Логи и уведомления](/ru/logging-and-notifications) — логгеры с префиксом и бюллетени.
+* [Управление плагинами](/ru/plugins) — поиск, установка и перезагрузка плагинов.
+* [Автообновление](/ru/autoupdater) — ZwyLib сам держит ваш плагин в актуальном состоянии.
+* [Подпись обновлений](/ru/update-signing) — подписывайте релизы, чтобы ZwyLib принимал их как обновления.
+* [Утилиты](/ru/utilities) — проверка версий и мелкие вспомогательные функции.
+* [Переход на 3.x](/ru/migration) — старые имена и чем их заменить.

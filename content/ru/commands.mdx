@@ -1,0 +1,243 @@
+# Система команд
+
+ZwyLib превращает исходящие сообщения, которые начинаются с вашего префикса, в команды: `.hello`, `.stats today 5`. Команды регистрируются в диспетчере плагина через декораторы; ZwyLib сам разбирает аргументы и приводит их к нужным типам, запускает команду из своего хука отправки сообщений и показывает ошибки пользователю. Собственный `on_send_message_hook` для этого плагину не нужен.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from typing import Any
+
+ctx = zwylib.plugin_context(__id__)
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        dispatcher = ctx.dispatcher("!", commands_priority=10)
+
+        @dispatcher.register_command("test")
+        def test_command(params: Any, account: int) -> HookResult:
+            params.message = "Command '!test' executed successfully!"
+            return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+```
+
+Без [`PluginContext`](/ru/plugin-context) диспетчер можно получить через `zwylib.command_manager.get_dispatcher(__id__, prefix, commands_priority)`. Диспетчер и его команды удаляются при выгрузке плагина.
+
+## Функции команд
+
+Функция команды сначала получает `params` отправляемого сообщения и индекс аккаунта `account`, а затем свои аргументы. Обычная команда должна быть аннотирована как возвращающая `HookResult` (`-> HookResult`) и возвращать его, как в [`on_send_message_hook`](https://plugins.exteragram.app/docs/plugin-class); иначе регистрация завершится ошибкой `InvalidTypeError`.
+
+Текст сообщения разбивается на слова как командная строка shell, поэтому аргумент с пробелами можно взять в кавычки: `!note add "buy milk"`.
+
+## Алиасы
+
+`register_command` и `subcommand` принимают необязательный список алиасов:
+
+```python
+@dispatcher.register_command("test", aliases=["t", "tst"])
+def test_command(params: Any, account: int) -> HookResult:
+    ...
+```
+
+`!test`, `!t` и `!tst` вызывают одну и ту же функцию. Имена и алиасы не могут быть пустыми или содержать пробелы, а имя, уже занятое в том же диспетчере, повторно не регистрируется (в лог пишется ошибка). Если у другого плагина с тем же префиксом есть команда с таким же именем, в лог пишется предупреждение и побеждает диспетчер с более высоким приоритетом.
+
+## Подкоманды
+
+```python
+# вызывается как "!test"
+@dispatcher.register_command("test")
+def test_command(params: Any, account: int) -> HookResult:
+    ...
+
+# вызывается как "!test sub"
+@test_command.subcommand("sub")
+def test_sub(params: Any, account: int) -> HookResult:
+    params.message = "Command '!test sub' executed successfully!"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+
+# вызывается как "!test sub new"
+@test_sub.subcommand("new")
+def test_sub_new(params: Any, account: int) -> HookResult:
+    ...
+```
+
+### Команды-заглушки
+
+Команду, которая только объединяет подкоманды, можно сделать заглушкой: при вызове без подкоманды она показывает бюллетень с подсказкой и отменяет сообщение.
+
+```python
+settings_cmd = dispatcher.register_stub_command("settings")
+
+@settings_cmd.subcommand("reset")
+def settings_reset(params: Any, account: int) -> HookResult:
+    params.message = "Settings were reset."
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+```
+
+## Аргументы
+
+Параметры после `params` и `account` заполняются словами из сообщения и приводятся к типам из аннотаций. Поддерживаются аннотации `str`, `int`, `float`, `bool`, `Any` (строка как есть), а также `Optional[...]`/`Union[...]`/`X | Y` из них. Параметр без аннотации получает строку как есть. Строковые аннотации (`from __future__ import annotations`) тоже работают.
+
+* `bool` принимает `true`, `1`, `yes`, `on` и `false`, `0`, `no`, `off` (в любом регистре).
+* `Union` перебирает свои типы по порядку и берёт первый подходящий.
+* Параметр со значением по умолчанию или аннотацией `Optional[...]` можно пропустить: он получит значение по умолчанию или `None`.
+* `*args: T` собирает оставшиеся слова в кортеж, приводя каждое к `T` (кортеж пустой, если слов не осталось).
+
+Неподдерживаемая аннотация вызывает `InvalidTypeError` при регистрации. При вызове слишком мало или слишком много слов вызывают `WrongArgumentAmountError`, а слово, которое не удаётся привести к типу, — `CannotCastError`.
+
+```python
+from typing import Optional
+
+@dispatcher.register_command("numbers")
+def numbers(params: Any, account: int, first: int, *rest: int) -> HookResult:
+    params.message = f"first={first}, rest={rest}"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+
+@dispatcher.register_command("greet")
+def greet(params: Any, account: int, name: str, times: int = 1, loud: Optional[bool] = None) -> HookResult:
+    text = " ".join([f"Hello, {name}!"] * times)
+    params.message = text.upper() if loud else text
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+```
+
+* `!numbers 42` → `first=42, rest=()`
+* `!numbers 42 100 200` → `first=42, rest=(100, 200)`
+* `!numbers` → `WrongArgumentAmountError`
+* `!greet Bob` → `Hello, Bob!`
+* `!greet Bob 2 yes` → `HELLO, BOB! HELLO, BOB!`
+* `!greet Bob two` → `CannotCastError`
+
+## Асинхронные команды
+
+Команда может быть корутинной функцией. ZwyLib сразу отменяет исходящее сообщение и запускает корутину в своём [цикле событий](/ru/async). Асинхронная команда ничего не возвращает: аннотацию возвращаемого значения нужно опустить или указать `None`.
+
+```python
+from zwylib import Requests, build_bulletin_helper
+
+bulletin = build_bulletin_helper("MyPlugin")
+
+@dispatcher.register_command("ping")
+async def ping(params: Any, account: int):
+    config = await Requests.async_send(TLRPC.TL_help_getConfig(), account=account)
+    bulletin.show_info(f"DC: {config.this_dc}")
+```
+
+## Обработка ошибок
+
+Если команда выбрасывает исключение (в том числе из-за аргументов), ZwyLib отменяет сообщение, пишет ошибку в лог и показывает бюллетень об ошибке с кнопкой копирования трейсбэка. Чтобы обрабатывать ошибки самостоятельно, зарегистрируйте для команды обработчик ошибок:
+
+```python
+@dispatcher.register_command("number")
+def number(params: Any, account: int, value: int) -> HookResult:
+    params.message = f"Doubled: {value * 2}"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+
+@number.register_error_handler
+def number_error(params: Any, account: int, error: Exception) -> HookResult:
+    params.message = f"Not a number: {error}"
+    return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+```
+
+Обработчик принимает ровно три параметра (`params`, `account` и исключение) и возвращает `HookResult`; он тоже может быть корутинной функцией. Обработчик с другим числом параметров вызывает `MissingRequiredArgumentsError` при регистрации.
+
+### Ошибки
+
+Все ошибки команд — подклассы `zwylib.CommandError` (ZwyLib **3.1.1** или новее):
+
+* `zwylib.MissingRequiredArgumentsError`: у функции команды меньше двух параметров или у обработчика ошибок их не три.
+* `zwylib.InvalidTypeError`: неподдерживаемая аннотация аргумента или неверная аннотация возвращаемого значения.
+* `zwylib.WrongArgumentAmountError`: в сообщении слишком мало или слишком много аргументов.
+* `zwylib.CannotCastError`: аргумент не удаётся привести к его типу.
+
+## `zwylib.Dispatcher`
+
+Команды одного плагина с одним префиксом. Получить его можно через [`PluginContext.dispatcher`](/ru/plugin-context#dispatcher).
+
+### Свойства
+
+* `plugin_id` (`str`): плагин-владелец.
+* `prefix` (`str`): префикс команд.
+* `commands_priority` (`int`): диспетчеры с более высоким приоритетом проверяются первыми.
+
+### Методы
+
+#### `register_command`
+
+```python
+@Dispatcher.register_command(name: str, aliases: Optional[List[str]] = None)
+```
+
+Регистрирует декорируемую функцию как команду и возвращает объект команды с методами `subcommand`, `stub_subcommand` и `register_error_handler`.
+
+---
+
+#### `register_stub_command`
+
+```python
+Dispatcher.register_stub_command(name: str)
+```
+
+Регистрирует [команду-заглушку](#команды-заглушки) и возвращает её.
+
+---
+
+#### `unregister_command`
+
+```python
+Dispatcher.unregister_command(name: str) -> None
+```
+
+Удаляет команду, зарегистрированную под именем `name`, вместе с её подкомандами. Алиасы — отдельные имена: их тоже нужно удалить.
+
+---
+
+#### `set_prefix`
+
+```python
+Dispatcher.set_prefix(prefix: str) -> None
+```
+
+Меняет префикс. Новый префикс сохраняется и дальше используется для вашего плагина, даже если потом вызвать `dispatcher()` с другим. Пустой префикс или префикс с пробелами отклоняется (в лог пишется ошибка).
+
+---
+
+#### `set_priority`
+
+```python
+Dispatcher.set_priority(priority: int) -> None
+```
+
+Меняет приоритет диспетчера. Требуется ZwyLib **3.1.1** или новее.
+
+## Объект команды
+
+Возвращается из `register_command`, `register_stub_command`, `subcommand` и `stub_subcommand`.
+
+#### `subcommand`
+
+```python
+@command.subcommand(name: str, aliases: Optional[List[str]] = None)
+```
+
+Регистрирует декорируемую функцию как подкоманду.
+
+---
+
+#### `stub_subcommand`
+
+```python
+command.stub_subcommand(name: str)
+```
+
+Регистрирует подкоманду-заглушку и возвращает её.
+
+---
+
+#### `register_error_handler`
+
+```python
+@command.register_error_handler
+```
+
+Задаёт [обработчик ошибок](#обработка-ошибок) команды.

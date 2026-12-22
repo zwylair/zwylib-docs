@@ -1,0 +1,241 @@
+# Запросы
+
+`zwylib.Requests` отправляет запросы к Telegram API и ждёт ответов, а `zwylib.ChatAdmin` оборачивает частые действия администратора в группах и каналах. Большинство методов — корутины: вызывайте их через `await` внутри корутины или запускайте из синхронного кода (хука, команды) через [`async_manager.submit`](/ru/async#submit).
+
+Каждый метод принимает именованный аргумент `account` — индекс авторизованного аккаунта, от имени которого отправляется запрос. По умолчанию используется текущий аккаунт. Для `account`, `RequestError`, `ChatAdmin` и параметров `request_timeout`/`flood_wait_retries` требуется ZwyLib **3.1.1** или новее.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from zwylib import Requests, RequestError, async_manager
+from org.telegram.tgnet import TLRPC
+
+
+async def load_config():
+    try:
+        config = await Requests.async_send(TLRPC.TL_help_getConfig(), request_timeout=10)
+        print(config.dc_options.size(), "data centers")
+    except RequestError as e:
+        print("Request failed:", e.code, e.text)
+
+
+async_manager.submit(load_config())
+```
+
+## `zwylib.Requests`
+
+### Методы
+
+#### `async_send`
+
+```python
+async Requests.async_send(
+    req: TLObject,
+    delay: Optional[int] = None,
+    *,
+    request_timeout: Optional[float] = None,
+    flood_wait_retries: int = 0,
+    max_flood_wait: float = 60,
+    account: Optional[int] = None,
+    **kwargs
+) -> TLObject
+```
+
+Отправляет `req` и возвращает ответ. Дополнительные именованные аргументы перед отправкой записываются в поля `req`; имена — как в [TL-схеме](https://core.telegram.org/methods). Если в ответе есть обновления, они применяются к локальному состоянию приложения (см. [`process_updates`](#zwylibprocess_updates)).
+
+**Параметры**
+* `req` (`TLObject`): запрос для отправки.
+* `delay` (`Optional[int]`, по умолчанию `None`): задержка перед отправкой в миллисекундах.
+* `request_timeout` (`Optional[float]`, именованный): сколько секунд ждать ответа; после этого выбрасывается `asyncio.TimeoutError`.
+* `flood_wait_retries` (`int`, именованный, по умолчанию `0`): сколько раз подождать и отправить запрос заново после ошибки `FLOOD_WAIT_X`.
+* `max_flood_wait` (`float`, именованный, по умолчанию `60`): наибольшее время ожидания FLOOD_WAIT в секундах; если нужно ждать дольше, ошибка выбрасывается сразу.
+* `account` (`Optional[int]`, именованный): индекс аккаунта.
+* `**kwargs`: поля `req`.
+
+**Исключения**
+* [`RequestError`](#zwylibrequesterror): если Telegram вернул ошибку.
+
+**Пример**
+
+```python
+response = await Requests.async_send(
+    TLRPC.TL_messages_getHistory(),
+    flood_wait_retries=2,
+    peer=get_messages_controller().getInputPeer(peer_id),
+    limit=20,
+)
+```
+
+---
+
+#### `send`
+
+```python
+Requests.send(req: TLObject, callback: Optional[Callable], delay: Optional[int] = None, *, account: Optional[int] = None, **kwargs) -> None
+```
+
+Вариант [`async_send`](#async_send) с колбэком. `callback(response, error)` получает ответ или `None` и `TLRPC.TL_error` или `None`; исключение внутри колбэка пишется в лог.
+
+**Пример**
+
+```python
+Requests.send(TLRPC.TL_help_getConfig(), lambda response, error: print(response, error))
+```
+
+---
+
+#### `get_message`
+
+```python
+async Requests.get_message(peer_id: int, message_id: int, *, account: Optional[int] = None) -> Optional[TLRPC.messages_Messages]
+```
+
+Загружает одно сообщение. Возвращает контейнер `messages_Messages`, а не само сообщение: его нужно взять из `.messages`.
+
+**Параметры**
+* `peer_id` (`int`): ID диалога (отрицательный для групп и каналов).
+* `message_id` (`int`): ID сообщения.
+
+**Пример**
+
+```python
+response = await Requests.get_message(-1234567890, 42)
+if response.messages.size():
+    print(response.messages.get(0).message)
+```
+
+---
+
+#### `get_messages`
+
+```python
+async Requests.get_messages(peer_id: int, messages: List[int], *, account: Optional[int] = None) -> Optional[TLRPC.messages_Messages]
+```
+
+Загружает несколько сообщений по ID. Для каналов и супергрупп использует `channels.getMessages`, для остальных чатов — `messages.getMessages`.
+
+---
+
+#### `search_messages`
+
+```python
+async Requests.search_messages(peer_id: int, delay: int = 0, *, account: Optional[int] = None, **kwargs) -> TLRPC.messages_Messages
+```
+
+Ищет сообщения в диалоге через [`messages.search`](https://core.telegram.org/method/messages.search).
+
+**Параметры**
+* `peer_id` (`int`): ID диалога, в котором искать.
+* `delay` (`int`, по умолчанию `0`): задержка перед отправкой в миллисекундах.
+* `q` (`str`, именованный, по умолчанию `""`): искомый текст.
+* `filter` (именованный, по умолчанию `TLRPC.TL_inputMessagesFilterEmpty()`): фильтр по типу сообщений.
+* `from_id` (`int`, именованный): только сообщения от этого отправителя.
+* `top_msg_id` (`int`, именованный): только сообщения из этой темы форума.
+* `saved_peer_id` (`int`, именованный): диалог в «Избранном», в котором искать.
+* `saved_reaction` (именованный): `ReactionsLayoutInBubble.VisibleReaction` для фильтрации «Избранного» по реакции.
+* `**kwargs`: остальные поля `messages.search` (`limit`, `offset_id`, `min_date`, ...).
+
+**Пример**
+
+```python
+result = await Requests.search_messages(peer_id, q="hello", limit=50)
+print(result.messages.size(), "messages found")
+```
+
+---
+
+#### `delete_messages`
+
+```python
+Requests.delete_messages(messages: List[int], peer_id: int, topic_id: Optional[int] = None, *, account: Optional[int] = None) -> None
+```
+
+Удаляет сообщения у всех. Это не корутина.
+
+**Параметры**
+* `messages` (`List[int]`): ID сообщений.
+* `peer_id` (`int`): ID диалога.
+* `topic_id` (`Optional[int]`): тема форума, в которой находятся сообщения.
+
+## `zwylib.ChatAdmin`
+
+Действия администратора в супергруппах и каналах. `chat_id` можно передавать как с минусом, так и без него.
+
+### Методы
+
+#### `ban`
+
+```python
+async ChatAdmin.ban(chat_id: int, peer_id: int, until_date: Optional[int] = None, delay: int = 0, *, account: Optional[int] = None) -> None
+```
+
+Блокирует `peer_id` (отнимает все права) до Unix-времени `until_date` или навсегда, если оно `None` или `0`.
+
+---
+
+#### `unban`
+
+```python
+async ChatAdmin.unban(chat_id: int, target_peer_id: int, delay: int = 0, *, account: Optional[int] = None) -> None
+```
+
+Снимает с `target_peer_id` блокировку и другие ограничения.
+
+---
+
+#### `change_slowmode`
+
+```python
+async ChatAdmin.change_slowmode(chat_id: int, seconds: int = 0, delay: int = 0, *, account: Optional[int] = None) -> None
+```
+
+Задаёт интервал медленного режима; `0` выключает его. Telegram принимает только фиксированные значения (10, 30, 60, 300, 900, 3600 секунд).
+
+---
+
+#### `get_chat_participant`
+
+```python
+async ChatAdmin.get_chat_participant(chat_id: int, target_peer_id: int, *, account: Optional[int] = None) -> TLRPC.TL_channels_channelParticipant
+```
+
+Загружает данные об участии `target_peer_id` в чате (`.participant`: права, звание, сведения о блокировке).
+
+---
+
+#### `reload_admins`
+
+```python
+ChatAdmin.reload_admins(chat_id: int, *, account: Optional[int] = None) -> None
+```
+
+Перезагружает закэшированный в приложении список администраторов чата. Это не корутина.
+
+**Пример**
+
+```python
+async def mute_for_hour(chat_id: int, user_id: int):
+    try:
+        await ChatAdmin.ban(chat_id, user_id, until_date=int(time.time()) + 3600)
+    except RequestError as e:
+        print("Cannot ban:", e.text)
+```
+
+## `zwylib.RequestError`
+
+Ошибка неудачного запроса. Её выбрасывают `async_send` и методы, построенные на нём.
+
+* `code` (`int`): код ошибки, как в `TL_error.code`.
+* `text` (`str`): текст ошибки, например `"CHAT_ADMIN_REQUIRED"`.
+* `flood_wait_seconds` (`Optional[int]`): для ошибок `FLOOD_WAIT_X` — сколько секунд ждать; иначе `None`.
+* `RequestError.from_tl(error)`: создаёт `RequestError` из `TLRPC.TL_error`, для колбэков [`send`](#send).
+
+## `zwylib.process_updates`
+
+```python
+zwylib.process_updates(updates: TLRPC.TL_updates, account: Optional[int] = None) -> None
+```
+
+Применяет ответ `TL_updates` к локальному состоянию приложения (диалоги, сообщения), чтобы изменение, сделанное запросом, сразу стало видно. Другие объекты игнорируются. `send` и `async_send` уже делают это для каждого ответа, так что функция нужна только для запросов, отправленных другим способом.

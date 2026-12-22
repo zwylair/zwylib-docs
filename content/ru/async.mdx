@@ -1,0 +1,139 @@
+# Асинхронность
+
+ZwyLib запускает один фоновый поток со своим циклом событий `asyncio`, общим для всех плагинов, поэтому код плагина может использовать корутины, не блокируя UI-поток и не заводя собственный цикл. Асинхронные возможности самой ZwyLib ([Requests](/ru/requests), [асинхронные команды](/ru/commands#асинхронные-команды), [выбор чата](/ru/ui#zwylibdialogpicker), диалоги ввода) тоже работают в нём.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from zwylib import async_manager, Requests
+
+
+async def load_first_message(peer_id: int):
+    message = await Requests.get_message(peer_id, 1)
+    print(message)
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        async_manager.submit(load_first_message(-1234567890))
+```
+
+С [`PluginContext`](/ru/plugin-context) используйте `ctx.submit(...)` и `ctx.cancel_tasks()`.
+
+## `zwylib.async_manager`
+
+Объект, которому принадлежит общий цикл событий. Каждая задача закрепляется за плагином, который её запустил, и все задачи плагина отменяются при его выгрузке.
+
+### Свойства
+
+#### `loop: asyncio.AbstractEventLoop`
+
+Общий цикл событий. Через него можно создавать свои future (`async_manager.loop.create_future()`) или планировать колбэки из других потоков (`async_manager.loop.call_soon_threadsafe(...)`).
+
+### Методы
+
+#### `submit`
+
+```python
+async_manager.submit(coro: Coroutine, *, owner: Optional[str] = None) -> concurrent.futures.Future
+```
+
+Запускает `coro` в общем цикле и возвращает `concurrent.futures.Future` с её результатом. Если корутина выбрасывает исключение, оно пишется в лог и сохраняется в `Future` (`future.exception()`, или его выбросит `future.result()`). При первом вызове запускает фоновый поток.
+
+**Параметры**
+* `coro` (`Coroutine`): корутина, которую нужно запустить.
+* `owner` (`Optional[str]`, именованный): ID плагина, которому принадлежит задача. Если не указан, определяется по стеку вызовов.
+
+Требуется ZwyLib **3.1.1** или новее.
+
+**Пример**
+
+```python
+future = async_manager.submit(load_first_message(-1234567890))
+future.add_done_callback(lambda f: print("done:", f.exception()))
+```
+
+Не вызывайте `future.result()` в UI-потоке: этот вызов блокирует поток, пока корутина не завершится.
+
+---
+
+#### `cancel_all_tasks`
+
+```python
+async_manager.cancel_all_tasks() -> None
+```
+
+Отменяет все запущенные задачи вызывающего плагина.
+
+---
+
+#### `cancel_all_for`
+
+```python
+async_manager.cancel_all_for(plugin_id: str) -> None
+```
+
+Отменяет все запущенные задачи указанного плагина.
+
+---
+
+#### `call_java`
+
+```python
+async async_manager.call_java(java_method: Callable, *args, timeout: Optional[float] = None, **kwargs) -> tuple
+```
+
+Вызывает Java-метод, который сообщает результат через объект-колбэк, и ждёт этого колбэка, а не возвращаемого значения метода. Один из `args` должен быть маркером, созданным через [`as_callback`](#as_callback); вместо маркера в `java_method` передаётся отмеченный объект. Возвращает аргументы, с которыми был вызван колбэк успеха, всегда в виде кортежа.
+
+**Параметры**
+* `java_method` (`Callable`): Java-метод, который нужно вызвать.
+* `*args`, `**kwargs`: аргументы для `java_method`, один из них — маркер `as_callback(...)`.
+* `timeout` (`Optional[float]`, именованный): сколько секунд ждать колбэк; по истечении выбрасывается `asyncio.TimeoutError`.
+
+**Исключения**
+* `Exception`: если был вызван колбэк ошибки (`"Java error: ..."` с его аргументами) или если исключение выбросил сам `java_method`.
+
+Требуется ZwyLib **3.1.1** или новее.
+
+**Пример**
+
+```python
+async def load_something():
+    marker = async_manager.as_callback(delegate, "onSuccess", "onError")
+    (result,) = await async_manager.call_java(some_object.loadAsync, marker, timeout=10)
+    return result
+```
+
+---
+
+#### `as_callback`
+
+```python
+async_manager.as_callback(callback_obj: Any, success: str, error: Optional[str] = None)
+```
+
+Отмечает объект-колбэк (Python-класс, созданный через `dynamic_proxy`) для [`call_java`](#call_java). Пока вызов ждёт, методы `success` (и `error`) этого объекта обёрнуты: исходный метод по-прежнему выполняется, после чего ожидание завершается. Ожидать один объект одновременно может только один `call_java`.
+
+**Параметры**
+* `callback_obj` (`Any`): объект, который получает колбэк.
+* `success` (`str`): имя метода, который сообщает об успехе.
+* `error` (`Optional[str]`, по умолчанию `None`): имя метода, который сообщает об ошибке.
+
+## `zwylib.safe_call`
+
+```python
+zwylib.safe_call(func: Optional[Callable], *args, default: Any = None, **kwargs) -> Any
+```
+
+Вызывает `func(*args, **kwargs)` и возвращает её результат. Если `func` выбрасывает исключение, ошибка пишется в лог и возвращается `default`; если `func` — `None`, возвращается `default`. Если `func` возвращает корутину, она запускается в общем цикле и возвращается `Future`.
+
+Требуется ZwyLib **3.1.1** или новее.
+
+**Пример**
+
+```python
+count = safe_call(int, text, default=0)
+safe_call(self.on_done, result)
+```

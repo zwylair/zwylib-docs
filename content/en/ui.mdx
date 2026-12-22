@@ -202,7 +202,7 @@ Shows the sheet.
 BottomSheet.start_worker() -> None
 ```
 
-Calls `worker` with the sheet. A regular function runs right away on the calling thread, so call `start_worker` from a background thread for long work; a coroutine function runs on ZwyLib's [event loop](/async).
+Calls `worker` with the sheet. A regular function runs right away on the calling thread, so call `start_worker` from a background thread for long work; a coroutine function runs on ZwyLib's [event loop](/en/async).
 
 ---
 
@@ -243,7 +243,7 @@ sheet.start_worker()
 
 ## `zwylib.DialogPicker`
 
-Screens for choosing chats. Both methods must be awaited in a coroutine, and raise an `Exception` if the user closes the screen without choosing. The same pickers are available on [`PluginContext`](/plugin-context#dialog-pickers) without the `owner` argument.
+Screens for choosing chats. Both methods must be awaited in a coroutine, and raise an `Exception` if the user closes the screen without choosing. The same pickers are available on [`PluginContext`](/en/plugin-context#dialog-pickers) without the `owner` argument.
 
 ### Methods
 

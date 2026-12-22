@@ -1,0 +1,227 @@
+# Файлы кэша
+
+`zwylib.CacheFile` и `zwylib.JsonCacheFile` хранят данные плагина в файлах: сырые байты или JSON, при желании сжатые через `zlib`.
+
+У каждого плагина своя папка во внутреннем хранилище приложения, поэтому плагины не могут перезаписать файлы друг друга с одинаковыми именами. Запись атомарна (старый файл заменяется временным), а записи в один файл из нескольких потоков выполняются по очереди. Файлы, которые старые версии ZwyLib хранили в общей папке `plugins/cache`, переносятся в папку плагина при первом открытии.
+
+Для отдельной папки плагина, `owner` и вспомогательных методов `JsonCacheFile` (`get`, `set`, `update`, `pop`, `edit`) требуется ZwyLib **3.1.1** или новее.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from zwylib import JsonCacheFile
+
+stats = JsonCacheFile("stats.json", {"sent": 0})
+
+
+class MyPlugin(BasePlugin):
+    def on_send_message_hook(self, account, params):
+        stats.set("sent", stats.get("sent", 0) + 1)
+        return HookResult()
+```
+
+С [`PluginContext`](/ru/plugin-context) такой же `JsonCacheFile` создаётся через `ctx.cache(filename, default)`.
+
+## `zwylib.CacheFile`
+
+```python
+CacheFile(filename: str, read_on_init: bool = True, compress: bool = False, *, owner: Optional[str] = None)
+```
+
+Файл с содержимым в виде сырых `bytes`.
+
+**Аргументы конструктора**
+* `filename` (`str`): имя файла в папке плагина. Только простое имя, без `/`, `.` или `..`.
+* `read_on_init` (`bool`, по умолчанию `True`): прочитать файл сразу.
+* `compress` (`bool`, по умолчанию `False`): сжимать содержимое через `zlib` при записи. Сжатые файлы распознаются и распаковываются при чтении независимо от этого флага.
+* `owner` (`Optional[str]`, именованный): ID плагина, чья папка используется. Если не указан, определяется по стеку вызовов.
+
+**Исключения**
+* `ValueError`: если `filename` или `owner` — не простое имя.
+
+### Свойства
+
+#### `content: bytes`
+
+Данные в памяти. Измените их и вызовите [`write`](#write), чтобы сохранить.
+
+#### `path: str`
+
+Полный путь к файлу.
+
+### Методы
+
+#### `read`
+
+```python
+CacheFile.read() -> None
+```
+
+Загружает файл в `content`. Если файла нет, `content` не меняется.
+
+---
+
+#### `write`
+
+```python
+CacheFile.write() -> None
+```
+
+Сохраняет `content` в файл.
+
+---
+
+#### `write_later`
+
+```python
+CacheFile.write_later(delay: float = 2.0) -> None
+```
+
+Сохраняет `content` через `delay` секунд. Повторный вызов до этого момента перезапускает отсчёт, так что много быстрых изменений дают одну запись.
+
+---
+
+#### `flush`
+
+```python
+CacheFile.flush() -> None
+```
+
+Сразу выполняет отложенную запись [`write_later`](#write_later). Если отложенной записи нет, ничего не делает.
+
+---
+
+#### `wipe`
+
+```python
+CacheFile.wipe() -> None
+```
+
+Очищает содержимое и сохраняет пустой файл.
+
+---
+
+#### `delete`
+
+```python
+CacheFile.delete() -> None
+```
+
+Удаляет файл из хранилища. `content` в памяти сохраняется.
+
+**Пример**
+
+```python
+avatar = CacheFile("avatar.bin", compress=True)
+avatar.content = downloaded_bytes
+avatar.write()
+```
+
+## `zwylib.JsonCacheFile`
+
+```python
+JsonCacheFile(filename: str, default: Any, read_on_init: bool = True, compress: bool = False, *, owner: Optional[str] = None)
+```
+
+`CacheFile`, который хранит JSON-значение. У него те же методы (`read`, `write`, `write_later`, `flush`, `delete`).
+
+**Аргументы конструктора**
+* `default` (`Any`): значение на случай, если файла нет или он пуст. Используется его копия, поэтому само значение по умолчанию никогда не меняется.
+* Остальные аргументы такие же, как у [`CacheFile`](#zwylibcachefile).
+
+Если файл не удаётся разобрать как JSON, он переименовывается в `<filename>.broken`, ошибка пишется в лог, а содержимым становится копия `default`.
+
+### Свойства
+
+#### `content: Any`
+
+Разобранное значение. Измените его на месте или присвойте новое, затем вызовите `write`.
+
+### Методы
+
+Методы ниже работают, когда содержимое — `dict`; иначе они выбрасывают `TypeError`. Методы, которые меняют содержимое, сохраняют файл, если не передать `save=False`.
+
+#### `get`
+
+```python
+JsonCacheFile.get(key: str, default: Any = None) -> Any
+```
+
+Возвращает значение `key` или `default`.
+
+---
+
+#### `set`
+
+```python
+JsonCacheFile.set(key: str, value: Any, *, save: bool = True) -> None
+```
+
+Присваивает ключу `key` значение `value`.
+
+---
+
+#### `update`
+
+```python
+JsonCacheFile.update(values: Optional[dict] = None, *, save: bool = True, **kwargs) -> None
+```
+
+Обновляет сразу несколько ключей, как `dict.update`.
+
+---
+
+#### `pop`
+
+```python
+JsonCacheFile.pop(key: str, default: Any = None, *, save: bool = True) -> Any
+```
+
+Удаляет `key` и возвращает его значение или `default`, если ключа не было.
+
+---
+
+#### `get_dict`
+
+```python
+JsonCacheFile.get_dict() -> dict
+```
+
+Возвращает само содержимое (не копию).
+
+---
+
+#### `edit`
+
+```python
+with JsonCacheFile.edit() as content:
+    ...
+```
+
+Даёт содержимое для изменений и сохраняет файл по выходе из блока. Если в блоке возникло исключение, файл не сохраняется, но изменения содержимого в памяти остаются. Работает с любым JSON-значением, не только с `dict`.
+
+---
+
+#### `wipe`
+
+```python
+JsonCacheFile.wipe() -> None
+```
+
+Сбрасывает содержимое к копии `default` и сохраняет его.
+
+**Пример**
+
+```python
+history = JsonCacheFile("history.json", [])
+
+with history.edit() as items:
+    items.append("2026-12-21")
+
+settings = JsonCacheFile("state.json", {})
+settings.update(last_chat=-1234567890, opened=3)
+settings.pop("old_key", save=False)
+settings.write_later()
+```

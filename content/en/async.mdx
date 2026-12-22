@@ -1,6 +1,6 @@
 # Async
 
-ZwyLib runs one background thread with its own `asyncio` event loop, shared by all plugins, so plugin code can use coroutines without blocking the UI thread or managing its own loop. ZwyLib's own async features ([Requests](/requests), [async commands](/commands#async-commands), [chat pickers](/ui#zwylibdialogpicker), input dialogs) run on it too.
+ZwyLib runs one background thread with its own `asyncio` event loop, shared by all plugins, so plugin code can use coroutines without blocking the UI thread or managing its own loop. ZwyLib's own async features ([Requests](/en/requests), [async commands](/en/commands#async-commands), [chat pickers](/en/ui#zwylibdialogpicker), input dialogs) run on it too.
 
 ## Getting Started
 
@@ -20,7 +20,7 @@ class MyPlugin(BasePlugin):
         async_manager.submit(load_first_message(-1234567890))
 ```
 
-With a [`PluginContext`](/plugin-context), use `ctx.submit(...)` and `ctx.cancel_tasks()`.
+With a [`PluginContext`](/en/plugin-context), use `ctx.submit(...)` and `ctx.cancel_tasks()`.
 
 ## `zwylib.async_manager`
 

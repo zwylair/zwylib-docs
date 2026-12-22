@@ -1,0 +1,155 @@
+# Локализация
+
+ZwyLib собирает для плагина таблицу строк из словарей по языкам: строки читаются как атрибуты на текущем языке приложения, их можно заполнять как `str.format`, а формы множественного числа выбираются по правилам языка.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from zwylib import locales_controller
+
+L = locales_controller.generate_locale_class({
+    "en": {
+        "greeting": "Hello, {name}!",
+        "files": ["file", "files"],
+    },
+    "ru": {
+        "greeting": "Привет, {name}!",
+        "files": ["файл", "файла", "файлов"],
+    },
+})
+
+print(L.greeting(name="World"))                 # "Hello, World!" or "Привет, World!"
+print(5, L.pluralize(5, "files"))               # "5 files" or "5 файлов"
+print(L("greeting", name="Bob", locale="en"))   # "Hello, Bob!" in any language
+```
+
+Если ключа нет в словаре текущего языка, используется словарь `"en"` (или первый, если `"en"` нет), а затем сам ключ, с предупреждением в логе.
+
+## `zwylib.locales_controller`
+
+Следит за языком приложения и вызывает слушателей, когда он меняется.
+
+### Методы
+
+#### `generate_locale_class`
+
+```python
+locales_controller.generate_locale_class(dictionaries: Dict[str, Dict[str, str | List[str]]]) -> Locales
+```
+
+Собирает таблицу строк из `{language_code: {key: value}}`. Коды языков — те, по которым приложение выбирает правила множественного числа (`"en"`, `"ru"`, `"uk"`, ...). Значение — строка или список форм множественного числа для [`pluralize`](#pluralize).
+
+---
+
+#### `get_current_locale`
+
+```python
+locales_controller.get_current_locale() -> str
+```
+
+Возвращает код текущего языка, например `"en"` или `"ru"`.
+
+---
+
+#### `add_listener`, `remove_listener`
+
+```python
+locales_controller.add_listener(listener: () -> None, owner: Optional[str] = None) -> None
+locales_controller.remove_listener(listener: () -> None, owner: Optional[str] = None) -> None
+```
+
+Добавляет или удаляет функцию, которая вызывается без аргументов после того, как пользователь сменил язык приложения. У плагина может быть несколько слушателей; повторное добавление того же слушателя ничего не меняет. `owner` — ID вашего плагина; если не указан, определяется по стеку вызовов. Слушатели удаляются при выгрузке плагина, а экран настроек плагина со слушателями после смены языка перестраивается.
+
+То же доступно как [`PluginContext.add_locale_listener`](/ru/plugin-context#add_locale_listener-remove_locale_listener). Требуется ZwyLib **3.1.1** или новее.
+
+**Пример**
+
+```python
+def on_language_changed():
+    print("Language is now", locales_controller.get_current_locale())
+
+locales_controller.add_listener(on_language_changed)
+```
+
+---
+
+#### `subscribe_to_refresh`, `unsubscribe_from_refresh`
+
+```python
+locales_controller.subscribe_to_refresh(sub: () -> None) -> None
+locales_controller.unsubscribe_from_refresh(plugin_id: Optional[str] = None) -> None
+```
+
+Старый вариант с одним слушателем: у плагина может быть не больше одного такого подписчика, и новый вызов заменяет прежний. `unsubscribe_from_refresh` удаляет его вместе со всеми слушателями из [`add_listener`](#add_listener-remove_listener).
+
+## Таблица строк
+
+Объект, который возвращает `generate_locale_class`.
+
+### Чтение строк
+
+#### Доступ через атрибут
+
+```python
+L.key
+```
+
+Возвращает строку на текущем языке. Строку, в которой есть `{` и `}`, можно вызвать: `L.greeting(name="Bob")` заполняет её как `str.format`. Если форматирование не удалось, возвращается неотформатированная строка, а в лог пишется предупреждение.
+
+---
+
+#### Вызов
+
+```python
+L(key: str, *args, default: Optional[str] = None, locale: Optional[str] = None, **kwargs) -> Any
+```
+
+Возвращает строку `key`, отформатированную с `args` и `kwargs`, если они переданы. Требуется ZwyLib **3.1.1** или новее.
+
+**Параметры**
+* `key` (`str`): ключ строки.
+* `default` (`Optional[str]`): возвращается вместо самого ключа, если `key` нет ни в одном словаре.
+* `locale` (`Optional[str]`): язык, который нужно использовать вместо текущего.
+
+**Пример**
+
+```python
+L("greeting", name="Bob")
+L("new_key", default="Fallback text")
+L("greeting", locale="ru", name="Bob")
+```
+
+---
+
+#### `get_with_locale`
+
+```python
+L.get_with_locale(key: str, default: Any = None, locale: Optional[str] = None) -> str
+```
+
+То же, что вызов, но без форматирования.
+
+### Множественное число
+
+#### `pluralize`
+
+```python
+L.pluralize(number: int, key: str, locale: Optional[str] = None) -> str
+```
+
+Выбирает форму множественного числа `key` для `number`. Форма возвращается в том виде, в каком она записана в словаре, и не форматируется с `number`.
+
+* Русский, украинский, белорусский: три формы (one, few, many): `["файл", "файла", "файлов"]`.
+* Польский, чешский, словацкий, литовский: три формы по правилам языка.
+* Другие языки или список, в котором меньше трёх форм: первая форма для 1, вторая для всех остальных чисел.
+
+Если `key` — не список, он возвращается как строка. Требуется ZwyLib **3.1.1** или новее.
+
+**Пример**
+
+```python
+count = 21
+print(f"{count} {L.pluralize(count, 'files')}")   # "21 files"; in Russian "21 файл"
+```

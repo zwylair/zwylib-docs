@@ -35,7 +35,7 @@ greeting.set("Hi there!")
 SettingEntry(key: str, default: Any, icon: Optional[str] = None, *, owner: Optional[str] = None)
 ```
 
-One named setting of a plugin. [`PluginContext.setting`](/plugin-context#setting) creates it with `owner` set.
+One named setting of a plugin. [`PluginContext.setting`](/en/plugin-context#setting) creates it with `owner` set.
 
 **Constructor Arguments**
 * `key` (`str`): Key of the setting, unique within your plugin.
@@ -107,7 +107,7 @@ theme.as_selector(text="Theme", items=["Light", "Dark", "System"])
 
 ## `zwylib.SettingsManager`
 
-Direct access to settings storage by key, for keys you don't declare as entries (for example, generated ones). [`PluginContext`](/plugin-context#get_setting-set_setting) has the same methods without the `plugin_id` argument.
+Direct access to settings storage by key, for keys you don't declare as entries (for example, generated ones). [`PluginContext`](/en/plugin-context#get_setting-set_setting) has the same methods without the `plugin_id` argument.
 
 ### Methods
 
@@ -250,4 +250,4 @@ Returns the settings items of the group: put them into the list `create_settings
 * `connected_options` (`List[ExpandableOption]`): The options of the group.
 * `owner` (`Optional[str]`, keyword): ID of your plugin. Found from the call stack if omitted. Requires ZwyLib **3.1.1** or newer.
 
-[`PluginContext.expandable_switch`](/plugin-context#expandable_switch) calls it with `owner` set.
+[`PluginContext.expandable_switch`](/en/plugin-context#expandable_switch) calls it with `owner` set.

@@ -62,7 +62,7 @@ locales_controller.remove_listener(listener: () -> None, owner: Optional[str] = 
 
 Adds or removes a function called with no arguments after the user changes the app language. A plugin can have several listeners; adding the same one twice has no effect. `owner` is your plugin ID, found from the call stack if omitted. Listeners are removed when the plugin is unloaded, and the settings screen of a plugin with listeners is rebuilt after the change.
 
-The same is available as [`PluginContext.add_locale_listener`](/plugin-context#add_locale_listener-remove_locale_listener). Requires ZwyLib **3.1.1** or newer.
+The same is available as [`PluginContext.add_locale_listener`](/en/plugin-context#add_locale_listener-remove_locale_listener). Requires ZwyLib **3.1.1** or newer.
 
 **Example**
 

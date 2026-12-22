@@ -1,0 +1,428 @@
+# Контекст плагина
+
+`zwylib.plugin_context(__id__)` возвращает `PluginContext` — объект, привязанный к вашему плагину и дающий доступ почти ко всему ZwyLib: фоновым задачам, хукам, командам, файлам кэша, настройкам, окнам выбора чатов, автообновлению и слушателям смены языка. Все вызовы через него явно принадлежат вашему плагину, поэтому ZwyLib не приходится угадывать владельца по стеку вызовов, а всё, что он регистрирует, очищается при выгрузке плагина.
+
+Требуется ZwyLib **3.2.1** или новее.
+
+## Начало работы
+
+Создайте контекст один раз на уровне модуля и используйте его во всём плагине:
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from typing import Any
+
+ctx = zwylib.plugin_context(__id__)
+greeting = ctx.setting("greeting", "Hello!")
+
+
+@ctx.after(("org.telegram.ui.ChatActivity", "onFragmentCreate"))
+def on_chat_opened(call):
+    print("Opened chat", call.this.getDialogId())
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        ctx.install_hooks()
+        ctx.add_autoupdater_task(123456789, 11)
+
+        dispatcher = ctx.dispatcher()
+
+        @dispatcher.register_command("hello")
+        def hello(params: Any, account: int) -> HookResult:
+            params.message = greeting.get()
+            return HookResult(strategy=HookStrategy.MODIFY, params=params)
+
+    def create_settings(self):
+        return [greeting.as_input(text="Greeting text")]
+```
+
+## `zwylib.plugin_context`
+
+```python
+zwylib.plugin_context(plugin_id: str) -> PluginContext
+```
+
+Возвращает контекст плагина с указанным ID. Для одного и того же ID всегда возвращается один и тот же объект, так что его можно спокойно вызывать в нескольких модулях одного плагина.
+
+**Параметры**
+* `plugin_id` (`str`): ID вашего плагина, обычно `__id__`.
+
+**Исключения**
+* `ValueError`: если `plugin_id` пустой или не строка.
+
+---
+
+## `zwylib.PluginContext`
+
+### Свойства
+
+#### `plugin_id: str`
+
+ID плагина, которому принадлежит контекст.
+
+### Фоновые задачи
+
+#### `submit`
+
+```python
+PluginContext.submit(coro: Coroutine) -> concurrent.futures.Future
+```
+
+Запускает `coro` в фоновом цикле событий ZwyLib (см. [Async](/ru/async)) как задачу вашего плагина. Возвращаемый `Future` содержит результат корутины или выброшенное ей исключение (оно также пишется в лог). Незавершённые задачи отменяются при выгрузке плагина.
+
+**Пример**
+
+```python
+async def load_message(peer_id: int):
+    return await Requests.get_message(peer_id, 1)
+
+future = ctx.submit(load_message(-1234567890))
+```
+
+---
+
+#### `cancel_tasks`
+
+```python
+PluginContext.cancel_tasks() -> None
+```
+
+Отменяет все ещё выполняющиеся задачи вашего плагина.
+
+### Хуки
+
+Эти методы работают так же, как методы [`zwylib.Hooks`](/ru/hooks), но владельцем всегда указан ваш плагин. Хуки ставятся через клиентский `BasePlugin.hook_method`, поэтому снимаются автоматически при выгрузке плагина, а пока плагин неактивен (например, в безопасном режиме плагинов), методы возвращают `None`.
+
+#### `hook_before`, `hook_after`, `hook_replace`
+
+```python
+PluginContext.hook_before(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+PluginContext.hook_after(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+PluginContext.hook_replace(member: Member, callback: (MethodHookParam) -> Any, **kwargs) -> Optional[XC_MethodHook.Unhook]
+```
+
+Ставит хук на `member` (Java-`Method` или `Constructor`), чтобы `callback` выполнялся до оригинального метода, после него или вместо него. Для `hook_replace` значение, которое вернул `callback`, становится результатом метода. Исключение в `callback` пишется в лог и не доходит до перехваченного метода; если `callback` вернул корутину, она запускается через [`submit`](#submit).
+
+**Параметры**
+* `member` (`Member`): метод или конструктор, на который ставится хук, например найденный через [`Reflection`](/ru/hooks).
+* `callback`: вызываемая функция. Получает Xposed-объект `MethodHookParam`.
+* `priority` (`Optional[int]`, keyword): приоритет хука.
+* `before_filters` / `after_filters` (`Optional[List[Any]]`, keyword): фильтры, ограничивающие вызов callback, как в `BasePlugin.hook_method`.
+* `raise_errors` (`bool`, keyword, по умолчанию `False`): выбрасывать ошибку вместо возврата `None`, если хук не удалось поставить: `TypeError` при неверном `member` или `callback`, [`HookOwnerNotFoundError`](/ru/hooks), если экземпляр плагина не найден, [`HookNotActiveError`](/ru/hooks), если плагин неактивен.
+
+**Пример**
+
+```python
+from zwylib import Reflection
+from org.telegram.ui import ChatActivity
+
+method = Reflection.find_method_by_args_count(ChatActivity.getClass(), "onFragmentCreate")
+unhook = ctx.hook_after(method, lambda param: print("Opened chat", param.thisObject.getDialogId()))
+```
+
+---
+
+#### `hook`
+
+```python
+PluginContext.hook(
+    member: Member,
+    xposed_hook: Optional[Any] = None,
+    priority: Optional[int] = None,
+    *,
+    before: Optional[Callable] = None,
+    after: Optional[Callable] = None,
+    before_filters: Optional[List[Any]] = None,
+    after_filters: Optional[List[Any]] = None,
+    raise_errors: bool = False
+) -> Optional[XC_MethodHook.Unhook]
+```
+
+Низкоуровневый вариант: принимает готовый объект хука (`MethodHook`, `MethodReplacement`) или «сырые» функции `before`/`after`. В отличие от методов выше, не перехватывает исключения этих функций.
+
+**Исключения**
+* `TypeError`: если не передан ни `xposed_hook`, ни `before`, ни `after`.
+
+---
+
+#### `unhook`
+
+```python
+PluginContext.unhook(unhook: XC_MethodHook.Unhook) -> None
+```
+
+Снимает хук, который вернул один из методов выше.
+
+### Хуки-декораторы
+
+Хуки-декораторы объявляются на уровне модуля и ставятся одним вызовом. Повторное объявление того же callback (когда модуль плагина выполняется заново) заменяет старый хук, а не добавляет второй.
+
+#### `before`, `after`, `replace`
+
+```python
+@PluginContext.before(target, when: Optional[() -> bool] = None)
+@PluginContext.after(target, when: Optional[() -> bool] = None)
+@PluginContext.replace(target, when: Optional[() -> bool] = None)
+```
+
+Регистрируют декорируемую функцию как хук на `target`. Функция получает [`HookCall`](#hookcall). Для `replace` её возвращаемое значение становится результатом метода.
+
+**Параметры**
+* `target`: на что ставится хук. Одно из:
+  * Java-`Method` или `Constructor`;
+  * `method` [зеркала](/ru/mirrors);
+  * кортеж `(class, method_name)` или `(class, method_name, args_count)`, где `class` — Java-класс, полное имя класса или подкласс [`Mirror`](/ru/mirrors). Без `args_count` берётся метод с наибольшим числом аргументов. Метод ищется и в суперклассах.
+* `when` (`Optional[() -> bool]`, по умолчанию `None`): проверяется перед каждым вызовом; если возвращает `False`, callback пропускается (для `replace` вместо него выполняется оригинальный метод). Сюда подходит [`scope`](#scope).
+
+**Пример**
+
+```python
+@ctx.replace(("org.telegram.messenger.MessagesController", "isPremiumUser", 1))
+def premium_for_everyone(call):
+    return True
+```
+
+---
+
+#### `on_init`
+
+```python
+@PluginContext.on_init(target, when: Optional[() -> bool] = None)
+```
+
+Вызывает декорируемую функцию после любого конструктора `target` (Java-класса, полного имени класса или подкласса `Mirror`). `call.this` — созданный объект.
+
+---
+
+#### `scope`
+
+```python
+PluginContext.scope(target) -> Scope
+```
+
+Возвращает `Scope`, который отслеживает, выполняется ли `target` (те же формы, что и для [`before`](#before-after-replace)) в текущем потоке. Scope можно вызывать: `scope()` равен `True`, пока метод выполняется, а `scope.depth` — число вложенных вызовов. Передайте его в `when`, чтобы реагировать на метод, только когда он вызван изнутри другого. Для одного и того же target возвращается один и тот же объект.
+
+**Пример**
+
+```python
+from org.telegram.messenger import AndroidUtilities
+
+in_short_form = ctx.scope((AndroidUtilities, "formatFileSize", 1))
+
+
+@ctx.after((AndroidUtilities, "formatFileSize", 3), when=in_short_form)
+def on_format(call):
+    print("Formatted through formatFileSize(size):", call.result)
+```
+
+---
+
+#### `install_hooks`
+
+```python
+PluginContext.install_hooks() -> int
+```
+
+Ставит все зарегистрированные хуки-декораторы и scope и возвращает число поставленных хуков. Вызывайте его в `on_plugin_load`: хукам нужен экземпляр плагина. Хук, объявленный после этого вызова, ставится сразу. Хук, цель которого не найдена, пропускается с предупреждением в логе.
+
+---
+
+#### `uninstall_hooks`
+
+```python
+PluginContext.uninstall_hooks() -> None
+```
+
+Снимает все хуки-декораторы и scope. При выгрузке вызывать не нужно: клиент сам снимает хуки плагина.
+
+---
+
+#### `HookCall`
+
+Объект, который передаётся в callback хуков-декораторов.
+
+* `this`: объект, у которого вызван метод (`None` для статических методов). Если цель взята из `Mirror`, объект обёрнут в это зеркало.
+* `args`: аргументы метода (Java-массив, в `before` его можно менять).
+* `arg(index, cls=None)`: аргумент с индексом `index`; с `cls` — `None`, если аргумент не экземпляр `cls`.
+* `result`: результат метода; задайте его в `before`, чтобы пропустить оригинальный метод, или в `after`, чтобы изменить возвращаемое значение.
+* `throwable`: исключение, выброшенное методом; его тоже можно задать.
+* `member`: перехваченный `Method` или `Constructor`.
+* `raw`: исходный Xposed-объект `MethodHookParam`.
+
+### Команды
+
+#### `dispatcher`
+
+```python
+PluginContext.dispatcher(prefix: str = "default", commands_priority: int = -1) -> Dispatcher
+```
+
+Возвращает [`Dispatcher`](/ru/commands) команд вашего плагина, создавая его при первом вызове. `"default"` означает префикс ZwyLib по умолчанию (`zwylib.DEFAULT_COMMAND_PREFIX`, `"."`). Префикс, ранее сохранённый через [`Dispatcher.set_prefix`](/ru/commands#set_prefix), имеет приоритет над `prefix`. Диспетчер удаляется при выгрузке плагина.
+
+### Кэш
+
+#### `cache`
+
+```python
+PluginContext.cache(filename: str, default: Any, read_on_init: bool = True, compress: bool = False) -> JsonCacheFile
+```
+
+Создаёт [`JsonCacheFile`](/ru/cachefiles) в папке кэша вашего плагина. Каждый вызов создаёт новый объект, поэтому сохраните полученный.
+
+**Пример**
+
+```python
+history = ctx.cache("history.json", [])
+history.content.append("2026-12-21")
+history.write()
+```
+
+### Настройки
+
+#### `setting`
+
+```python
+PluginContext.setting(key: str, default: Any, icon: Optional[str] = None) -> SettingEntry
+```
+
+Создаёт [`SettingEntry`](/ru/settings) вашего плагина.
+
+---
+
+#### `get_setting`, `set_setting`
+
+```python
+PluginContext.get_setting(item: str | SettingEntry, default: Any = None) -> Any
+PluginContext.set_setting(item: str | SettingEntry, value: Any, reload_settings: bool = True) -> None
+```
+
+Читают и записывают настройку по ключу или по `SettingEntry` (тогда используется его собственное значение по умолчанию). `set_setting` перезагружает экран настроек, если `reload_settings` не `False`.
+
+---
+
+#### `remove_setting`
+
+```python
+PluginContext.remove_setting(key: str) -> None
+```
+
+Удаляет сохранённое значение, и настройка возвращается к значению по умолчанию.
+
+---
+
+#### `reload_settings`
+
+```python
+PluginContext.reload_settings() -> None
+```
+
+Перестраивает экран настроек вашего плагина.
+
+---
+
+#### `expandable_switch`
+
+```python
+PluginContext.expandable_switch(text: str, options: List[ExpandableOption]) -> list
+```
+
+Строит [раскрывающийся переключатель](/ru/settings): главный переключатель, который включает и выключает группу опций и раскрывается, показывая их. Возвращает список элементов настроек для `create_settings`.
+
+**Пример**
+
+```python
+show_photos = ctx.setting("show_photos", True)
+show_videos = ctx.setting("show_videos", True)
+
+class MyPlugin(BasePlugin):
+    def create_settings(self):
+        return [
+            *ctx.expandable_switch("Media", [
+                ExpandableOption("Photos", show_photos),
+                ExpandableOption("Videos", show_videos),
+            ]),
+        ]
+```
+
+### Выбор чатов
+
+Оба метода открывают экран выбора, и их нужно вызывать с `await` внутри корутины (например, запущенной через [`submit`](#submit)). Если пользователь закрыл экран, ничего не выбрав, выбрасывается `Exception`.
+
+#### `pick_dialogs`
+
+```python
+async PluginContext.pick_dialogs(pre_picked: Optional[List[int]] = None, chats_only: bool = False) -> PickedDialogs
+```
+
+Даёт пользователю выбрать несколько пользователей и чатов. Возвращает `PickedDialogs` с двумя списками ID: `users` и `chats` (ID чатов положительные).
+
+**Параметры**
+* `pre_picked` (`Optional[List[int]]`): ID чатов, которые показываются уже выбранными.
+* `chats_only` (`bool`, по умолчанию `False`): скрыть пользователей из списка.
+
+---
+
+#### `pick_chat`
+
+```python
+async PluginContext.pick_chat(groups: bool = True, channels: bool = True, topics: bool = False) -> TopicKey
+```
+
+Даёт пользователю выбрать одну группу или канал. Возвращает `TopicKey` с `dialog_id` (ID чата, положительный) и `topic_id` (`0`, если тема не выбрана).
+
+**Параметры**
+* `groups` (`bool`, по умолчанию `True`): показывать группы.
+* `channels` (`bool`, по умолчанию `True`): показывать каналы.
+* `topics` (`bool`, по умолчанию `False`): разрешить выбор темы форума.
+
+**Пример**
+
+```python
+async def choose_target():
+    picked = await ctx.pick_chat(channels=False)
+    print("Chat:", picked.dialog_id, "topic:", picked.topic_id)
+
+ctx.submit(choose_target())
+```
+
+### Автообновление
+
+#### `add_autoupdater_task`
+
+```python
+PluginContext.add_autoupdater_task(channel_id: int, message_id: int) -> None
+```
+
+Позволяет ZwyLib обновлять ваш плагин из поста `message_id` в канале `channel_id`. Оба ID должны быть ненулевыми целыми числами, иначе задача не добавляется и в лог пишется ошибка. Задача удаляется при выгрузке плагина. Что должно быть в посте и файле, см. в разделе [Автообновление](/ru/autoupdater).
+
+---
+
+#### `remove_autoupdater_task`
+
+```python
+PluginContext.remove_autoupdater_task() -> None
+```
+
+Отключает автообновление вашего плагина.
+
+### Смена языка
+
+#### `add_locale_listener`, `remove_locale_listener`
+
+```python
+PluginContext.add_locale_listener(listener: () -> None) -> None
+PluginContext.remove_locale_listener(listener: () -> None) -> None
+```
+
+Добавляет или удаляет функцию, которая вызывается без аргументов после того, как пользователь сменил язык приложения. У плагина может быть несколько слушателей; повторное добавление того же слушателя ничего не меняет. Слушатели удаляются при выгрузке плагина. Строки из [`L`](/ru/localization) переключаются на новый язык сами; слушатель нужен, чтобы перестроить то, что было создано на старом.
+
+**Пример**
+
+```python
+def on_language_changed():
+    ctx.reload_settings()
+
+ctx.add_locale_listener(on_language_changed)
+```

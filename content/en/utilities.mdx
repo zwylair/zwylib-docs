@@ -8,7 +8,7 @@
 zwylib.check_zwylib_version(version: str) -> bool
 ```
 
-Returns `True` if the installed ZwyLib is `version` or newer. Use it in the [version check](/#using-zwylib-in-a-plugin) of your plugin. Requires ZwyLib **3.1.1** or newer, so check it with `hasattr` first.
+Returns `True` if the installed ZwyLib is `version` or newer. Use it in the [version check](/en#using-zwylib-in-a-plugin) of your plugin. Requires ZwyLib **3.1.1** or newer, so check it with `hasattr` first.
 
 **Example**
 
@@ -54,7 +54,7 @@ The installed ZwyLib version as a string, e.g. `"3.2.1"`.
 
 * `zwylib.LIB_NAME` (`str`): The library's display name, `"ZwyLib"`.
 * `zwylib.MATCH_PARENT`, `zwylib.WRAP_CONTENT` (`int`): The Android layout size constants (`-1` and `-2`), for `LayoutHelper` and layout params.
-* `zwylib.DEFAULT_COMMAND_PREFIX` (`str`): The command prefix used when a [dispatcher](/commands) is created without one, `"."`.
+* `zwylib.DEFAULT_COMMAND_PREFIX` (`str`): The command prefix used when a [dispatcher](/en/commands) is created without one, `"."`.
 
 ## Java Interop Helpers
 
@@ -199,4 +199,4 @@ except ZeroDivisionError as e:
 
 ## Other
 
-* [`zwylib.safe_call`](/async#zwylibsafe_call): Call a function, logging its exception instead of raising it.
+* [`zwylib.safe_call`](/en/async#zwylibsafe_call): Call a function, logging its exception instead of raising it.

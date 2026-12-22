@@ -1,0 +1,107 @@
+# Зеркала
+
+Зеркало — небольшой Python-класс, который описывает нужные вам приватные члены Java-класса. Оберните в него объект, и приватные поля будут читаться и записываться как атрибуты, а приватные методы — вызываться как методы Python. ZwyLib находит члены через рефлексию при первом обращении, ищет их и в суперклассах и кэширует результат.
+
+Требуется ZwyLib **3.2.1** или новее.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from client_utils import get_last_fragment
+from zwylib import Mirror, field, method
+
+
+class Chat(Mirror, java="org.telegram.ui.ChatActivity"):
+    dialog_id = field()
+    chat_mode = field("chatMode")
+    paused = field()
+    check_scroll_for_load = method("checkScrollForLoad", args=1)
+
+
+chat = Chat(get_last_fragment())
+print(chat.dialog_id, chat.chat_mode)
+chat.paused = False
+chat.check_scroll_for_load(True)
+print(chat.getParentActivity())  # публичные члены объекта работают как обычно
+```
+
+## `zwylib.Mirror`
+
+```python
+class MyMirror(Mirror, java=<class>):
+    ...
+
+MyMirror(obj)
+```
+
+Базовый класс зеркал. `java` — Java-класс, который это зеркало описывает: полное имя класса, `java.lang.Class` или класс из `jclass(...)`. Он разрешается при первом обращении.
+
+Экземпляр зеркала оборачивает один Java-объект (`obj`). Атрибуты, объявленные через [`field`](#zwylibfield) и [`method`](#zwylibmethod), работают через рефлексию; любые другие атрибуты читаются из обёрнутого объекта и записываются в него, так что его публичные методы и поля остаются доступны. Два зеркала одного объекта равны. Если передать зеркало туда, где ZwyLib ждёт Java-объект (в другое зеркало, как значение поля или аргумент метода), оно разворачивается.
+
+Зеркало может быть целью хука: хуки [`PluginContext`](/ru/plugin-context#хуки-декораторы) принимают `method` зеркала или кортеж `(MirrorClass, "methodName")`, и тогда `call.this` уже обёрнут в зеркало.
+
+```python
+ctx = zwylib.plugin_context(__id__)
+
+
+@ctx.after(Chat.check_scroll_for_load)
+def on_check_scroll(call):
+    print("Scroll check in", call.this.dialog_id)
+```
+
+## `zwylib.field`
+
+```python
+field(java_name: Optional[str] = None, *, static: bool = False)
+```
+
+Объявляет поле зеркалируемого класса. Чтение атрибута возвращает значение поля, присваивание его задаёт.
+
+**Параметры**
+* `java_name` (`Optional[str]`): имя Java-поля. По умолчанию совпадает с именем атрибута.
+* `static` (`bool`, по умолчанию `False`): поле статическое; тогда его можно читать прямо из класса зеркала (`MyMirror.some_field`).
+
+Примитивные поля (`int`, `long`, `boolean`, ...) записываются типизированными сеттерами, поэтому Python-`int`, присвоенный полю `long` или `int`, получает правильный Java-тип.
+
+## `zwylib.method`
+
+```python
+method(java_name: Optional[str] = None, *, args: Optional[int] = None, types: Optional[tuple | list] = None)
+```
+
+Объявляет метод зеркалируемого класса. Чтение атрибута у экземпляра зеркала даёт вызываемый объект, привязанный к обёрнутому объекту.
+
+**Параметры**
+* `java_name` (`Optional[str]`): имя Java-метода. По умолчанию совпадает с именем атрибута.
+* `args` (`Optional[int]`): число параметров, чтобы выбрать одну перегрузку.
+* `types` (`Optional[tuple | list]`): точные типы параметров, чтобы выбрать одну перегрузку: полные имена классов, объекты `java.lang.Class`, классы из `jclass(...)` или классы зеркал.
+
+Без `args` и `types` берётся перегрузка с наибольшим числом параметров.
+
+Аргументы приводятся к объявленным типам параметров (`int` к `jint` или `jlong` и так далее), так что можно передавать обычные значения Python.
+
+### Привязанный метод
+
+* `mirror.some_method(*args)`: вызывает метод. Если на метод поставлены хуки, они срабатывают.
+* `mirror.some_method.original(*args)`: вызывает исходный метод в обход всех хуков. Пригодится внутри хука `replace` того же метода.
+* `MyMirror.some_method.member`: сам `java.lang.reflect.Method`.
+
+## `zwylib.Private`
+
+```python
+Private(obj)
+```
+
+Быстрый доступ к приватным полям любого объекта без объявления зеркала: `Private(obj).name` читает поле `name`, `Private(obj).name = value` записывает его. Поля ищутся и в суперклассах.
+
+```python
+from zwylib import Private
+
+contacts = Private(adapter).contacts
+```
+
+## `zwylib.ReflectionError`
+
+Выбрасывается, когда объявленное поле или метод не найдены (при первом обращении, а не при создании класса зеркала), когда у зеркала нет класса `java` или когда не удаётся разрешить имя класса. Хук, цель которого не удалось разрешить, не устанавливается, а только пишет предупреждение в лог.

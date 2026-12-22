@@ -1,0 +1,193 @@
+# Хуки
+
+ZwyLib оборачивает механизм хуков exteraGram на основе Xposed в два класса: `zwylib.Hooks` ставит хуки с обычными функциями-колбэками, а `zwylib.Reflection` находит методы, на которые их ставить. Хуки ставятся через `BasePlugin.hook_method` клиента, поэтому они снимаются автоматически при выгрузке плагина-владельца, а пока включён Plugins Safe Mode, хуки не ставятся.
+
+`Hooks` и `Reflection` требуют ZwyLib **3.1.1** или новее, [хуки-декораторы](#хуки-декораторы) — **3.2.1**.
+
+## Начало работы
+
+```python
+# ... метаданные и импорт zwylib ...
+
+from zwylib import Hooks, Reflection
+from java import jclass
+
+
+def on_did_press_url(param):
+    print("Pressed URL:", param.args[0])
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        chat_activity = jclass("org.telegram.ui.ChatActivity")
+        method = Reflection.find_method_by_args_count(chat_activity, "didPressMessageUrl", 4)
+        if method:
+            Hooks.hook_before(method, on_did_press_url)
+```
+
+Владелец хука — ваш плагин: `Hooks` определяет его по стеку вызовов. Чтобы указать владельца явно, передайте `owner=__id__` или используйте те же методы [`PluginContext`](/ru/plugin-context#хуки).
+
+## `zwylib.Hooks`
+
+### Методы
+
+#### `hook_before`, `hook_after`, `hook_replace`
+
+```python
+Hooks.hook_before(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+Hooks.hook_after(member: Member, callback: (MethodHookParam) -> None, **kwargs) -> Optional[XC_MethodHook.Unhook]
+Hooks.hook_replace(member: Member, callback: (MethodHookParam) -> Any, **kwargs) -> Optional[XC_MethodHook.Unhook]
+```
+
+Ставят хук на `member`, чтобы `callback` выполнялся до исходного метода, после него или вместо него. `callback` получает Xposed-объект `MethodHookParam` (`param.thisObject`, `param.args`, `param.getResult()`, `param.setResult(...)`). В `hook_replace` результатом метода становится значение, которое вернул `callback`.
+
+Исключение, выброшенное в `callback`, пишется в лог и не доходит до метода, на который стоит хук. Если `callback` возвращает корутину, она запускается в [цикле событий](/ru/async) ZwyLib.
+
+Возвращают объект `Unhook` или `None`, если хук не поставлен: неверный `member` или `callback` (в лог пишется предупреждение), плагин-владелец не найден или неактивен.
+
+**Параметры**
+* `member` (`Member`): Java-`Method` или `Constructor`, на который ставится хук.
+* `callback`: функция, которую нужно выполнить.
+* `owner` (`str`, именованный): ID плагина-владельца хука. Если не указан, определяется по стеку вызовов.
+* `priority` (`Optional[int]`, именованный): приоритет хука.
+* `before_filters` / `after_filters` (`Optional[List[Any]]`, именованные): фильтры, которые ограничивают, когда выполняется колбэк, как в `BasePlugin.hook_method`.
+* `raise_errors` (`bool`, именованный, по умолчанию `False`): выбрасывать исключение вместо возврата `None`: `TypeError` при неверном `member` или `callback`, [`HookOwnerNotFoundError`](#ошибки) или [`HookNotActiveError`](#ошибки).
+
+**Пример**
+
+```python
+method = Reflection.find_method_by_args_count(jclass("org.telegram.messenger.MessageObject"), "isOut")
+Hooks.hook_after(method, lambda param: print("isOut:", param.getResult()))
+```
+
+---
+
+#### `hook`
+
+```python
+Hooks.hook(
+    plugin_id: str,
+    method_or_constructor: Member,
+    xposed_hook: Optional[Any] = None,
+    priority: Optional[int] = None,
+    *,
+    before: Optional[Callable] = None,
+    after: Optional[Callable] = None,
+    before_filters: Optional[List[Any]] = None,
+    after_filters: Optional[List[Any]] = None,
+    raise_errors: bool = False
+) -> Optional[XC_MethodHook.Unhook]
+```
+
+Низкоуровневый вариант, аналог [`BasePlugin.hook_method()`](https://plugins.exteragram.app/docs/plugin-class), которому не нужен экземпляр плагина. Принимает готовый объект хука (`MethodHook`, `MethodReplacement`) или обычные функции `before`/`after`, исключения которых не перехватываются.
+
+**Исключения**
+* `TypeError`: если не передан ни `xposed_hook`, ни `before`, ни `after`.
+
+**Пример**
+
+```python
+Hooks.hook(__id__, method, before=lambda param: print(param.args))
+```
+
+---
+
+#### `unhook`
+
+```python
+Hooks.unhook(unhook: XC_MethodHook.Unhook, plugin_id: Optional[str] = None) -> None
+```
+
+Снимает хук. Если `plugin_id` не указан, он определяется по стеку вызовов.
+
+### Ошибки
+
+Выбрасываются только при `raise_errors=True`:
+
+* `zwylib.HookError`: базовый класс для ошибок ниже.
+* `zwylib.HookOwnerNotFoundError`: плагин, который должен владеть хуком, не загружен.
+* `zwylib.HookNotActiveError`: плагин загружен, но неактивен (ещё не загрузился, уже выгружен или включён Plugins Safe Mode).
+
+## `zwylib.Reflection`
+
+Методы поиска проверяют сначала сам класс, потом его суперклассы, делают найденный метод доступным и кэшируют результат. Если ничего не найдено, они пишут предупреждение в лог и возвращают `None`.
+
+### Методы
+
+#### `find_method_by_args_count`
+
+```python
+Reflection.find_method_by_args_count(clazz: JClass | JavaClass, method_name: str, args_count: int = 0) -> Optional[Method]
+```
+
+Ищет метод по имени и числу параметров. `clazz` может быть `java.lang.Class` или классом из `jclass(...)`.
+
+**Пример**
+
+```python
+method = Reflection.find_method_by_args_count(jclass("org.telegram.ui.ChatActivity"), "didPressMessageUrl", 4)
+```
+
+---
+
+#### `find_method_by_args`
+
+```python
+Reflection.find_method_by_args(clazz: JClass | JavaClass, method_name: str, python_arg_types: List[JClass]) -> Optional[Method]
+```
+
+Ищет метод по имени и точным типам параметров (объекты `java.lang.Class` по порядку).
+
+**Пример**
+
+```python
+controller = jclass("org.telegram.messenger.MessagesController")
+method = Reflection.find_method_by_args(controller, "getChat", [jclass("java.lang.Long").getClass()])
+```
+
+---
+
+#### `find_max_args_method`
+
+```python
+Reflection.find_max_args_method(clazz: JClass | JavaClass, method_name: str) -> Optional[Method]
+```
+
+Находит перегрузку `method_name` с наибольшим числом параметров. Полезно, когда у метода несколько перегрузок и все остальные вызывают самую длинную.
+
+---
+
+#### `get_private_field`
+
+```python
+Reflection.get_private_field(obj: JObject, field_name: str) -> Optional[Any]
+```
+
+Читает приватное поле Java-объекта, в том числе из суперклассов. Это та же функция, что `hook_utils.get_private_field` из SDK клиента. Чтобы читать и записывать несколько приватных полей или вызывать приватные методы, удобнее [зеркала](/ru/mirrors).
+
+## Хуки-декораторы
+
+Хуки можно также объявить декораторами [`PluginContext`](/ru/plugin-context#хуки-декораторы) и поставить одним вызовом. Колбэк получает `HookCall` вместо сырого `MethodHookParam`, а цель можно указать кортежем `(class name, method name)` или методом [зеркала](/ru/mirrors), не ища метод заранее.
+
+```python
+# ... метаданные и импорт zwylib ...
+
+ctx = zwylib.plugin_context(__id__)
+
+
+@ctx.after(("org.telegram.ui.ChatActivity", "onFragmentCreate"))
+def on_chat_opened(call):
+    print("Opened chat", call.this.getDialogId())
+
+
+@ctx.on_init("org.telegram.ui.ChatActivity")
+def on_chat_created(call):
+    print("New ChatActivity", call.this)
+
+
+class MyPlugin(BasePlugin):
+    def on_plugin_load(self):
+        ctx.install_hooks()
+```
+
+Про `before`, `after`, `replace`, `on_init`, `scope` и объект `HookCall` см. [Контекст плагина](/ru/plugin-context#хуки-декораторы).

@@ -1,0 +1,162 @@
+# Подпись обновлений
+
+ZwyLib устанавливает [автообновление](/ru/autoupdater), только если новый файл подписан ключом, которому доверяет установленная версия плагина. Так пост, отредактированный кем-то другим, или подменённый в канале файл не заменят ваш плагин на устройствах пользователей. Плагины, установленные вручную, не проверяются.
+
+Требуется ZwyLib **3.2.1** или новее.
+
+## Коротко
+
+1. Один раз создайте пару ключей EC P-256. Закрытый ключ держите в секрете.
+2. Добавьте открытый ключ в плагин как `__update_pubkey__`.
+3. Подписывайте каждый файл, который публикуете для автообновления, после последнего изменения в нём.
+
+Плагин без `__update_pubkey__` проверяется по ключам автора ZwyLib, поэтому сторонний плагин без своего ключа **не обновляется автоматически**: пользователю предлагают обновить его вручную.
+
+## Ключи
+
+Алгоритм — ECDSA на кривой P-256 (`secp256r1`, `prime256v1`) с SHA-256.
+
+Открытый ключ записывается как base64 от его DER-структуры `SubjectPublicKeyInfo` (формат открытых ключей X.509); его длина — около 124 символов, и он начинается с `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE`.
+
+Через OpenSSL:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out update_key.pem
+openssl ec -in update_key.pem -pubout -outform DER | openssl base64 -A
+```
+
+Через Python и пакет [`cryptography`](https://pypi.org/project/cryptography/):
+
+```python
+import base64
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+key = ec.generate_private_key(ec.SECP256R1())
+with open("update_key.pem", "wb") as f:
+    f.write(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ))
+
+public = key.public_key().public_bytes(
+    serialization.Encoding.DER,
+    serialization.PublicFormat.SubjectPublicKeyInfo,
+)
+print(base64.b64encode(public).decode())
+```
+
+Оба способа выводят открытый ключ для `__update_pubkey__`.
+
+## `__update_pubkey__`
+
+Присваивание на уровне модуля: строка или список строк, каждая из которых — открытый ключ в формате выше:
+
+```python
+__update_pubkey__ = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+# или несколько ключей, подписать может любой из них:
+__update_pubkey__ = ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."]
+```
+
+* `.plugin`: в любом месте на верхнем уровне файла, рядом с остальными метаданными.
+* `.elyx`: на верхнем уровне главного файла, указанного в `refmap.yml`.
+
+ZwyLib читает значение, не выполняя код, поэтому это должен быть простой литерал, а не выражение или импортированное имя.
+
+## Формат подписи
+
+Подпись — ECDSA-SHA256 в кодировке DER, записанная в base64. Подписывается префикс с названием формата, за которым идёт содержимое файла в фиксированном виде.
+
+### `.plugin`
+
+Подпись — последняя строка файла, после пустой строки:
+
+```python
+# ... весь плагин ...
+
+# zwysig: MEUCIQD...
+```
+
+Подписываемое сообщение — `b"zwysig-v1\0plugin\0"`, за которым идёт текст файла в UTF-8, подготовленный так:
+
+1. Переводы строк `\r\n` заменяются на `\n`.
+2. Пробельные символы в конце файла удаляются.
+3. Если последняя строка начинается с `# zwysig:`, она удаляется, и пробельные символы в конце удаляются ещё раз.
+
+Поэтому переводы строк, пустые строки в конце и старая строка подписи ни на что не влияют, а любое другое изменение, даже в комментарии, ломает подпись.
+
+### `.elyx`
+
+Подпись хранится в zip-комментарии архива в виде `zwysig:<base64 signature>`. Подписываемое сообщение — `b"zwysig-v1\0elyx\0"`, за которым идут байты архива без комментария, причём длина комментария в записи end-of-central-directory обнулена. Прежний комментарий архива, если он был, заменяется.
+
+Архив должен быть обычным zip: Zip64 и многотомные архивы не поддерживаются, а после комментария ничего не должно идти.
+
+## Скрипт для подписи
+
+Этот скрипт подписывает файл `.plugin` или `.elyx` на месте закрытым ключом в формате PEM (созданным любым из способов выше). Запускайте его после последнего изменения файла; повторная подпись заменяет старую.
+
+```python
+import base64
+import struct
+import sys
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+
+def plugin_body(data: bytes) -> bytes:
+    lines = data.decode("utf-8").replace("\r\n", "\n").rstrip().split("\n")
+    if lines[-1].startswith("# zwysig:"):
+        lines.pop()
+    return "\n".join(lines).rstrip().encode("utf-8")
+
+
+def sign_plugin(data: bytes, key) -> bytes:
+    body = plugin_body(data)
+    signature = key.sign(b"zwysig-v1\0plugin\0" + body, ec.ECDSA(hashes.SHA256()))
+    return body + b"\n\n# zwysig: " + base64.b64encode(signature) + b"\n"
+
+
+def sign_elyx(data: bytes, key) -> bytes:
+    eocd = data.rfind(b"PK\x05\x06")
+    unsigned = data[:eocd + 20] + b"\0\0"
+    signature = key.sign(b"zwysig-v1\0elyx\0" + unsigned, ec.ECDSA(hashes.SHA256()))
+    comment = b"zwysig:" + base64.b64encode(signature)
+    return unsigned[:-2] + struct.pack("<H", len(comment)) + comment
+
+
+if __name__ == "__main__":
+    key_path, file_path = sys.argv[1], sys.argv[2]
+    with open(key_path, "rb") as f:
+        key = serialization.load_pem_private_key(f.read(), password=None)
+    with open(file_path, "rb") as f:
+        data = f.read()
+    sign = sign_elyx if data.startswith(b"PK\x03\x04") else sign_plugin
+    with open(file_path, "wb") as f:
+        f.write(sign(data, key))
+```
+
+```bash
+python sign_update.py update_key.pem my_plugin.plugin
+python sign_update.py update_key.pem my_plugin.elyx
+```
+
+## Каким ключам доверяют
+
+Обновление проверяется по ключам, которые объявлены в **установленной** на устройстве версии, а не в новом файле:
+
+* В установленной версии есть `__update_pubkey__`: новый файл должен быть подписан одним из этих ключей.
+* В установленной версии ключей нет: новый файл должен быть подписан автором ZwyLib. Для сторонних плагинов это значит, что автообновления прекращаются, пока пользователь вручную не установит версию с `__update_pubkey__`.
+
+Ключи, объявленные в новой версии, становятся доверенными со следующего обновления. Установка файла вручную обходит проверку и делает доверенными ключи этого файла.
+
+## Смена ключей
+
+Чтобы перейти на новый ключ:
+
+1. Выпустите версию, подписанную **старым** ключом, в которой `__update_pubkey__` объявляет оба ключа (или только новый).
+2. Следующие релизы подписывайте новым ключом.
+
+ZwyLib видит только файл, который сейчас прикреплён к посту, поэтому пользователь, чья версия доверяет только старому ключу, отклонит файл, подписанный новым. Переходите на новый ключ, только когда релиз из шага 1 успеет дойти до пользователей. Если закрытый ключ потерян, новые версии пользователи смогут получить только ручной установкой, поэтому с самого начала держите в списке резервный ключ.

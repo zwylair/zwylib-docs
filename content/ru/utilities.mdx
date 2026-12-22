@@ -1,0 +1,202 @@
+# Утилиты
+
+## Проверка версий
+
+### `zwylib.check_zwylib_version`
+
+```python
+zwylib.check_zwylib_version(version: str) -> bool
+```
+
+Возвращает `True`, если установлена ZwyLib версии `version` или новее. Используйте её в [проверке версии](/ru#использование-zwylib-в-плагине) своего плагина. Требуется ZwyLib **3.1.1** или новее, поэтому сначала проверьте наличие функции через `hasattr`.
+
+**Пример**
+
+```python
+if not hasattr(zwylib, "check_zwylib_version") or not zwylib.check_zwylib_version("3.2.1"):
+    raise Exception("!!!")
+```
+
+---
+
+### `zwylib.show_zwylib_update_bulletin`
+
+```python
+zwylib.show_zwylib_update_bulletin(plugin_name: str, version: str) -> None
+```
+
+Показывает бюллетень с ошибкой о том, что плагину `plugin_name` нужна ZwyLib `version`, и кнопкой, которая открывает пост ZwyLib. Требуется ZwyLib **3.1.1** или новее.
+
+---
+
+### `zwylib.is_client_version_sufficient`
+
+```python
+zwylib.is_client_version_sufficient(version_to_compare: str) -> bool
+```
+
+Возвращает `True`, если версия приложения — `version_to_compare` или новее. Если версии не удаётся сравнить, пишет ошибку в лог и возвращает `False`.
+
+**Пример**
+
+```python
+if zwylib.is_client_version_sufficient("12.10.6"):
+    ...
+```
+
+---
+
+### `zwylib.__version__`
+
+Установленная версия ZwyLib в виде строки, например `"3.2.1"`.
+
+## Константы
+
+* `zwylib.LIB_NAME` (`str`): отображаемое имя библиотеки, `"ZwyLib"`.
+* `zwylib.MATCH_PARENT`, `zwylib.WRAP_CONTENT` (`int`): константы размеров разметки Android (`-1` и `-2`) для `LayoutHelper` и параметров разметки.
+* `zwylib.DEFAULT_COMMAND_PREFIX` (`str`): префикс команд, который используется, если [диспетчер](/ru/commands) создан без него, — `"."`.
+
+## Взаимодействие с Java
+
+### `zwylib.Callback1`
+
+```python
+zwylib.Callback1(fn: (Any) -> None)
+```
+
+Оборачивает Python-функцию с одним аргументом в Java-интерфейс Telegram `Utilities.Callback`. Исключение в `fn` пишется в лог и не передаётся в Java.
+
+**Пример**
+
+```python
+some_java_object.setCallback(zwylib.Callback1(lambda value: print("Received:", value)))
+```
+
+---
+
+### `zwylib.PyRunnable`
+
+```python
+zwylib.PyRunnable(fn: () -> None)
+```
+
+Оборачивает функцию без аргументов в `java.lang.Runnable`. Исключение в `fn` пишется в лог и не передаётся в Java.
+
+**Пример**
+
+```python
+AndroidUtilities.runOnUIThread(zwylib.PyRunnable(lambda: print("On the UI thread")), 500)
+```
+
+---
+
+### `zwylib.iterable_to_arraylist`
+
+```python
+zwylib.iterable_to_arraylist(iterable: Optional[Iterable[Any]], int_auto_convert: bool = True) -> Optional[ArrayList]
+```
+
+Преобразует итерируемый объект Python в Java-`ArrayList`; для `None` возвращает `None`. С `int_auto_convert` значения Python `int`, которые помещаются в диапазон, добавляются как Java `int`, а более крупные — как есть.
+
+**Пример**
+
+```python
+ids = zwylib.iterable_to_arraylist([101, 102, 103])
+```
+
+---
+
+### `zwylib.arraylist_to_list`
+
+```python
+zwylib.arraylist_to_list(j_array_list: Optional[ArrayList]) -> Optional[list]
+```
+
+Преобразует Java-`ArrayList` в список Python; для `None` возвращает `None`.
+
+---
+
+### `zwylib.create_bundle`
+
+```python
+zwylib.create_bundle(args: Dict[str, bool | int | str | float]) -> Bundle
+```
+
+Собирает Android `Bundle` из словаря, выбирая по типу значения `putBoolean`, `putInt` (`putLong` для чисел вне диапазона `int`), `putString` или `putFloat`. Значения других типов пропускаются с предупреждением.
+
+**Пример**
+
+```python
+args = zwylib.create_bundle({"chat_id": 1234567890, "onlySelect": True})
+get_last_fragment().presentFragment(ChatActivity(args))
+```
+
+## Навигация
+
+### `zwylib.open_message`
+
+```python
+zwylib.open_message(peer_id: int, msg_id: int, topic_id: Optional[int] = None) -> None
+```
+
+Открывает чат `peer_id` (ID диалога, отрицательный для групп и каналов) на сообщении `msg_id`. Чат должен быть известен приложению (загружен ранее), иначе используйте `safe_open_message`.
+
+---
+
+### `zwylib.safe_open_message`
+
+```python
+async zwylib.safe_open_message(peer_id: int, msg_id: int, topic_id: int = 0, chat_username: Optional[str] = None) -> None
+```
+
+То же, что `open_message`, но если приложение ещё не знает чат, сначала находит его по `chat_username` (ждёт до 30 секунд). Если чат неизвестен, а username не передан или найти чат не удалось, ничего не открывается, а в лог пишется сообщение.
+
+**Пример**
+
+```python
+async_manager.submit(zwylib.safe_open_message(-2521243181, 141, chat_username="zwyPlugins"))
+```
+
+## Форматирование исключений
+
+### `zwylib.format_exc`
+
+```python
+zwylib.format_exc() -> str
+```
+
+Трейсбек обрабатываемого сейчас исключения в виде строки. То же, что `traceback.format_exc()`, но без пробельных символов в конце.
+
+---
+
+### `zwylib.format_exc_from`
+
+```python
+zwylib.format_exc_from(e: Exception) -> str
+```
+
+Полный трейсбек `e` в виде строки.
+
+---
+
+### `zwylib.format_exc_only`
+
+```python
+zwylib.format_exc_only(e: Exception) -> str
+```
+
+Только тип и сообщение `e`, например `"ZeroDivisionError: division by zero"`.
+
+**Пример**
+
+```python
+try:
+    1 / 0
+except ZeroDivisionError as e:
+    print(zwylib.format_exc_only(e))
+    log.error(zwylib.format_exc_from(e))
+```
+
+## Прочее
+
+* [`zwylib.safe_call`](/ru/async#zwylibsafe_call): вызывает функцию и пишет её исключение в лог, а не выбрасывает его.

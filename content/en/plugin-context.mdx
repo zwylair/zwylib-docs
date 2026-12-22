@@ -70,7 +70,7 @@ ID of the plugin the context belongs to.
 PluginContext.submit(coro: Coroutine) -> concurrent.futures.Future
 ```
 
-Runs `coro` on ZwyLib's background event loop (see [Async](/async)) as a task of your plugin. The returned `Future` holds the coroutine's result, or the exception it raised (the exception is also written to the log). Unfinished tasks are cancelled when the plugin is unloaded.
+Runs `coro` on ZwyLib's background event loop (see [Async](/en/async)) as a task of your plugin. The returned `Future` holds the coroutine's result, or the exception it raised (the exception is also written to the log). Unfinished tasks are cancelled when the plugin is unloaded.
 
 **Example**
 
@@ -93,7 +93,7 @@ Cancels every task of your plugin that is still running.
 
 ### Hooks
 
-These methods work like the ones of [`zwylib.Hooks`](/hooks) with the owner set to your plugin. Hooks are installed through the client's `BasePlugin.hook_method`, so they are removed automatically when the plugin is unloaded, and they return `None` while the plugin is not active (for example, in Plugins Safe Mode).
+These methods work like the ones of [`zwylib.Hooks`](/en/hooks) with the owner set to your plugin. Hooks are installed through the client's `BasePlugin.hook_method`, so they are removed automatically when the plugin is unloaded, and they return `None` while the plugin is not active (for example, in Plugins Safe Mode).
 
 #### `hook_before`, `hook_after`, `hook_replace`
 
@@ -106,11 +106,11 @@ PluginContext.hook_replace(member: Member, callback: (MethodHookParam) -> Any, *
 Hooks `member` (a Java `Method` or `Constructor`) to run `callback` before the original method, after it, or instead of it. For `hook_replace`, the value returned by `callback` becomes the method's result. An exception raised in `callback` is logged and does not reach the hooked method; a coroutine returned by `callback` is run with [`submit`](#submit).
 
 **Parameters**
-* `member` (`Member`): The method or constructor to hook, for example one found with [`Reflection`](/hooks).
+* `member` (`Member`): The method or constructor to hook, for example one found with [`Reflection`](/en/hooks).
 * `callback`: The function to run. It receives the Xposed `MethodHookParam`.
 * `priority` (`Optional[int]`, keyword): Hook priority.
 * `before_filters` / `after_filters` (`Optional[List[Any]]`, keyword): Filters that limit when the callback runs, as in `BasePlugin.hook_method`.
-* `raise_errors` (`bool`, keyword, default `False`): Raise an error instead of returning `None` when the hook cannot be installed: `TypeError` for a wrong `member` or `callback`, [`HookOwnerNotFoundError`](/hooks) if the plugin instance is not found, [`HookNotActiveError`](/hooks) if the plugin is not active.
+* `raise_errors` (`bool`, keyword, default `False`): Raise an error instead of returning `None` when the hook cannot be installed: `TypeError` for a wrong `member` or `callback`, [`HookOwnerNotFoundError`](/en/hooks) if the plugin instance is not found, [`HookNotActiveError`](/en/hooks) if the plugin is not active.
 
 **Example**
 
@@ -172,8 +172,8 @@ Register the decorated function as a hook of `target`. The function receives a [
 **Parameters**
 * `target`: What to hook. One of:
   * a Java `Method` or `Constructor`;
-  * a [mirror](/mirrors) `method`;
-  * a tuple `(class, method_name)` or `(class, method_name, args_count)`, where `class` is a Java class, a full class name or a [`Mirror`](/mirrors) subclass. Without `args_count`, the method with the most arguments is taken. The method is searched in superclasses too.
+  * a [mirror](/en/mirrors) `method`;
+  * a tuple `(class, method_name)` or `(class, method_name, args_count)`, where `class` is a Java class, a full class name or a [`Mirror`](/en/mirrors) subclass. Without `args_count`, the method with the most arguments is taken. The method is searched in superclasses too.
 * `when` (`Optional[() -> bool]`, default `None`): Checked before each call; if it returns `False`, the callback is skipped (for `replace`, the original method runs instead). A [`scope`](#scope) fits here.
 
 **Example**
@@ -259,7 +259,7 @@ The object passed to decorator hook callbacks.
 PluginContext.dispatcher(prefix: str = "default", commands_priority: int = -1) -> Dispatcher
 ```
 
-Returns your plugin's command [`Dispatcher`](/commands), creating it on first call. `"default"` means ZwyLib's default prefix (`zwylib.DEFAULT_COMMAND_PREFIX`, `"."`). A prefix saved earlier with [`Dispatcher.set_prefix`](/commands#set_prefix) takes precedence over `prefix`. The dispatcher is removed when the plugin is unloaded.
+Returns your plugin's command [`Dispatcher`](/en/commands), creating it on first call. `"default"` means ZwyLib's default prefix (`zwylib.DEFAULT_COMMAND_PREFIX`, `"."`). A prefix saved earlier with [`Dispatcher.set_prefix`](/en/commands#set_prefix) takes precedence over `prefix`. The dispatcher is removed when the plugin is unloaded.
 
 ### Cache
 
@@ -269,7 +269,7 @@ Returns your plugin's command [`Dispatcher`](/commands), creating it on first ca
 PluginContext.cache(filename: str, default: Any, read_on_init: bool = True, compress: bool = False) -> JsonCacheFile
 ```
 
-Creates a [`JsonCacheFile`](/cachefiles) stored in your plugin's cache folder. Each call creates a new object, so keep the one you got.
+Creates a [`JsonCacheFile`](/en/cachefiles) stored in your plugin's cache folder. Each call creates a new object, so keep the one you got.
 
 **Example**
 
@@ -287,7 +287,7 @@ history.write()
 PluginContext.setting(key: str, default: Any, icon: Optional[str] = None) -> SettingEntry
 ```
 
-Creates a [`SettingEntry`](/settings) of your plugin.
+Creates a [`SettingEntry`](/en/settings) of your plugin.
 
 ---
 
@@ -328,7 +328,7 @@ Rebuilds your plugin's settings screen.
 PluginContext.expandable_switch(text: str, options: List[ExpandableOption]) -> list
 ```
 
-Builds an [expandable switch](/settings): a main switch that toggles a group of options and expands to show them. Returns a list of settings items to put into `create_settings`.
+Builds an [expandable switch](/en/settings): a main switch that toggles a group of options and expands to show them. Returns a list of settings items to put into `create_settings`.
 
 **Example**
 
@@ -395,7 +395,7 @@ ctx.submit(choose_target())
 PluginContext.add_autoupdater_task(channel_id: int, message_id: int) -> None
 ```
 
-Lets ZwyLib update your plugin from the post `message_id` in the channel `channel_id`. Both IDs must be non-zero integers, otherwise the task is not added and an error is logged. The task is removed when the plugin is unloaded. See [Auto-update](/autoupdater) for what the post and the file must contain.
+Lets ZwyLib update your plugin from the post `message_id` in the channel `channel_id`. Both IDs must be non-zero integers, otherwise the task is not added and an error is logged. The task is removed when the plugin is unloaded. See [Auto-update](/en/autoupdater) for what the post and the file must contain.
 
 ---
 
@@ -416,7 +416,7 @@ PluginContext.add_locale_listener(listener: () -> None) -> None
 PluginContext.remove_locale_listener(listener: () -> None) -> None
 ```
 
-Adds or removes a function called with no arguments after the user changes the app language. A plugin can have several listeners; adding the same one twice has no effect. Listeners are removed when the plugin is unloaded. Strings from [`L`](/localization) already follow the new language; use a listener to rebuild what was created with the old one.
+Adds or removes a function called with no arguments after the user changes the app language. A plugin can have several listeners; adding the same one twice has no effect. Listeners are removed when the plugin is unloaded. Strings from [`L`](/en/localization) already follow the new language; use a listener to rebuild what was created with the old one.
 
 **Example**
 

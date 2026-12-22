@@ -1,6 +1,6 @@
 # Requests
 
-`zwylib.Requests` sends Telegram API requests and awaits their responses; `zwylib.ChatAdmin` wraps common admin actions in groups and channels. Most methods are coroutines: `await` them inside a coroutine, or start them from synchronous code (a hook, a command) with [`async_manager.submit`](/async#submit).
+`zwylib.Requests` sends Telegram API requests and awaits their responses; `zwylib.ChatAdmin` wraps common admin actions in groups and channels. Most methods are coroutines: `await` them inside a coroutine, or start them from synchronous code (a hook, a command) with [`async_manager.submit`](/en/async#submit).
 
 Every method takes a keyword `account`: the index of the logged-in account to send the request from. By default the current account is used. `account`, `RequestError`, `ChatAdmin` and the `request_timeout`/`flood_wait_retries` options require ZwyLib **3.1.1** or newer.
 

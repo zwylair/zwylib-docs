@@ -22,7 +22,7 @@ class MyPlugin(BasePlugin):
             return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
 ```
 
-Without a [`PluginContext`](/plugin-context), the dispatcher is returned by `zwylib.command_manager.get_dispatcher(__id__, prefix, commands_priority)`. The dispatcher and its commands are removed when your plugin is unloaded.
+Without a [`PluginContext`](/en/plugin-context), the dispatcher is returned by `zwylib.command_manager.get_dispatcher(__id__, prefix, commands_priority)`. The dispatcher and its commands are removed when your plugin is unloaded.
 
 ## Command Functions
 
@@ -110,7 +110,7 @@ def greet(params: Any, account: int, name: str, times: int = 1, loud: Optional[b
 
 ## Async Commands
 
-A command can be a coroutine function. ZwyLib cancels the outgoing message at once and runs the coroutine on its [event loop](/async). An async command returns nothing: its return annotation must be omitted or `None`.
+A command can be a coroutine function. ZwyLib cancels the outgoing message at once and runs the coroutine on its [event loop](/en/async). An async command returns nothing: its return annotation must be omitted or `None`.
 
 ```python
 from zwylib import Requests, build_bulletin_helper
@@ -152,7 +152,7 @@ All command errors are subclasses of `zwylib.CommandError` (ZwyLib **3.1.1** or 
 
 ## `zwylib.Dispatcher`
 
-The commands of one plugin under one prefix. Get it with [`PluginContext.dispatcher`](/plugin-context#dispatcher).
+The commands of one plugin under one prefix. Get it with [`PluginContext.dispatcher`](/en/plugin-context#dispatcher).
 
 ### Properties
 

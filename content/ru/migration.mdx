@@ -1,0 +1,73 @@
+# Переход на 3.x
+
+В ZwyLib 3.x многое в API переименовано и реорганизовано. Старые имена по-прежнему работают: каждое пишет в лог одно предупреждение на плагин (`... uses deprecated ...`) и вызывает новый API. Они **будут удалены в ZwyLib 4.0.0**, поэтому при следующем обновлении плагина перейдите на новые имена и поднимите `REQUIRED_ZWYLIB_VERSION` до версии, которая им нужна.
+
+Чтобы узнать, что из старого ещё использует плагин, запустите его и поищите в логе `deprecated`.
+
+## Старые и новые имена
+
+| Старое (удаляется в 4.0.0) | Новое | С версии |
+| --- | --- | --- |
+| `is_zwylib_version_sufficient(name, version, notify)` | [`check_zwylib_version(version)`](/ru/utilities#zwylibcheck_zwylib_version) и [`show_zwylib_update_bulletin(name, version)`](/ru/utilities#zwylibshow_zwylib_update_bulletin) | 3.1.1 |
+| `HookUtils.hook`, `hook_before`, `hook_after`, `hook_replace`, `unhook` | [`Hooks.*`](/ru/hooks#zwylibhooks) (те же имена) | 3.1.1 |
+| `HookUtils.find_method_by_args_count`, `find_method_by_args`, `find_max_args_method`, `get_private_field` | [`Reflection.*`](/ru/hooks#zwylibreflection) (те же имена) | 3.1.1 |
+| `hook_max_args_method(clazz, name, hook)` | `Hooks.hook(__id__, Reflection.find_max_args_method(clazz, name), hook)` | 3.1.1 |
+| `PluginUtils.get_plugin`, `get_plugin_instance`, `get_plugins`, `get_plugins_hashmap`, `get_plugin_path`, `is_plugin_loaded_or_loading`, `get_engines`, `get_python_engine`, `get_engine_key_for_file`, `get_plugin_engine_key` | [`PluginRegistry.*`](/ru/plugins#zwylibpluginregistry) (те же имена) | 3.1.1 |
+| `PluginUtils.install_plugin`, `reload_plugin`, `async_download_and_install_plugin` | [`PluginInstaller.*`](/ru/plugins#zwylibplugininstaller) (те же имена) | 3.1.1 |
+| `UI.PopupMenuItem`, `UI.PopupMenuBuilder`, `UI.AlertButton`, `UI.AlertDialog`, `UI.StringInputDialog`, `UI.SelectorDialog`, `UI.BottomSheet` | [`zwylib.PopupMenuItem`](/ru/ui) и остальные, импорт прямо из `zwylib` | 3.1.1 |
+| `BottomSheet.dissmissed` | [`BottomSheet.dismissed`](/ru/ui#dismissed-bool) | 3.1.1 |
+| `for_plugin(plugin_id)` | [`plugin_context(plugin_id)`](/ru/plugin-context) | 3.2.1 |
+| `async_manager.run_task(coro)` | [`async_manager.submit(coro)`](/ru/async#submit); исключение корутины теперь сохраняется в возвращаемом `Future`, а не теряется | 3.1.1 |
+| `async_manager.wrap_java_call(method, *args)` | [`async_manager.call_java(method, *args)`](/ru/async#call_java); всегда возвращает кортеж | 3.1.1 |
+| `safe_func_call(func, [args])` | [`safe_call(func, *args)`](/ru/async#zwylibsafe_call) | 3.1.1 |
+| `SingletonMeta` | Экземпляр вашего класса на уровне модуля | 3.1.1 |
+| `list_to_arraylist(list)` | [`iterable_to_arraylist(iterable)`](/ru/utilities#zwylibiterable_to_arraylist) | 3.1.1 |
+| `L.plural(key, number)` | [`L.pluralize(number, key)`](/ru/localization#pluralize) (обратите внимание на порядок) | 3.1.1 |
+| `Requests.reload_admins`, `change_slowmode`, `ban`, `unban`, `get_chat_participant` | [`ChatAdmin.*`](/ru/requests#zwylibchatadmin) (те же имена и аргументы) | 3.1.1 |
+| `add_autoupdater_task(plugin_id, channel_id, message_id)` | [`add_autoupdater_task(channel_id, message_id, plugin_id=...)`](/ru/autoupdater#zwylibadd_autoupdater_task) или [`PluginContext.add_autoupdater_task`](/ru/plugin-context#add_autoupdater_task) | 3.1.1 |
+| `MissingRequiredArguments` | [`MissingRequiredArgumentsError`](/ru/commands#ошибки) (без предупреждения: старое имя — алиас) | 3.1.1 |
+| `zwylib._InternalCmdUtils.*` | Методы [`Dispatcher`](/ru/commands#zwylibdispatcher) | 3.1.1 |
+| `zwylib._X` (имена с подчёркиванием в начале: `_Command`, `_logger`, `_autoupdater`, ...) | Публичный API с этих страниц. Внутренние имена не входят в API и могут измениться в любой версии | 3.1.1 |
+
+## Проверка версии
+
+Старая проверка версии:
+
+```python
+if (
+        not hasattr(zwylib, "is_zwylib_version_sufficient")
+        or not zwylib.is_zwylib_version_sufficient(__name__, REQUIRED_ZWYLIB_VERSION, notify=False)
+):
+    raise Exception("!!!")
+```
+
+становится такой:
+
+```python
+if not hasattr(zwylib, "check_zwylib_version") or not zwylib.check_zwylib_version(REQUIRED_ZWYLIB_VERSION):
+    raise Exception("!!!")
+```
+
+Полный шаблон — на странице [Введение](/ru#использование-zwylib-в-плагине).
+
+## Хуки
+
+```python
+# 2.x
+from zwylib import HookUtils
+
+method = HookUtils.find_method_by_args_count(ChatActivity, "didPressMessageUrl", 4)
+HookUtils.hook_before(method, on_press)
+
+# 3.x
+from zwylib import Hooks, Reflection
+
+method = Reflection.find_method_by_args_count(ChatActivity, "didPressMessageUrl", 4)
+Hooks.hook_before(method, on_press)
+```
+
+## Другие важные изменения
+
+* **Установка.** С 3.0.0 ZwyLib — Elyx-плагин (`.elyx`), и ему нужен exteraGram 12.10.6 или новее. `import zwylib` в однофайловых плагинах работает как раньше.
+* **Файлы кэша** с 3.1.1 хранятся отдельно для каждого плагина во внутреннем хранилище приложения; старые файлы переносятся туда сами. См. [Файлы кэша](/ru/cachefiles).
+* **Автообновление** ставит только более новые версии, сначала проверяет требования к приложению и ZwyLib (3.0.0 и новее), а с 3.2.1 требует [подписи](/ru/update-signing): без `__update_pubkey__` и подписанных релизов сторонний плагин больше не обновляется автоматически.
