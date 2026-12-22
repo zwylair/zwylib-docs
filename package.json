@@ -14,16 +14,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Zwylair/zwylib-docs.git"
+    "url": "git+https://github.com/zwylair/zwylib-docs.git"
   },
   "keywords": [],
   "author": "",
   "license": "MIT",
   "type": "module",
   "bugs": {
-    "url": "https://github.com/Zwylair/zwylib-docs/issues"
+    "url": "https://github.com/zwylair/zwylib-docs/issues"
   },
-  "homepage": "https://github.com/Zwylair/zwylib-docs#readme",
+  "homepage": "https://github.com/zwylair/zwylib-docs#readme",
   "devDependencies": {
     "pagefind": "^1.5.2"
   },
