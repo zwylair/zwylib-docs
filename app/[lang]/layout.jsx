@@ -1,3 +1,4 @@
+import { Analytics } from '@vercel/analytics/next'
 import { Footer, LastUpdated, Layout, Navbar } from 'nextra-theme-docs'
 import { Head } from 'nextra/components'
 import { getPageMap } from 'nextra/page-map'
@@ -57,6 +58,7 @@ export default async function RootLayout({ children, params }) {
         >
           {children}
         </Layout>
+        <Analytics />
       </body>
     </html>
   )
